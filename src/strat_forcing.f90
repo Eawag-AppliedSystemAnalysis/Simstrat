@@ -182,6 +182,7 @@ contains
       real(RK) :: H_A, H_K, H_V, H_W, H_tot, emiss_A
       real(RK) :: F_snow, F_snowice, F_ice
       real(RK) :: qa, q0, sh_c
+      real(RK) :: Lw_in
       associate (cfg=>self%cfg, param=>self%param)
 
       if((state%snow_h + state%white_ice_h + state%black_ice_h) > 0) then ! Ice cover
@@ -312,7 +313,8 @@ contains
             end if
 
             Vap_atm = A_cur(5)
-            H_A = (1 - r_a)*A_cur(6) ! FB 2023: add reflection of longwave radiation
+            Lw_in = A_cur(6) ! Measured incoming longwave radiation
+            H_A = (1 - r_a)*Lw_in ! FB 2023: add reflection of longwave radiation
             if (cfg%use_filtered_wind) state%Wf = A_cur(7) ! AG 2014
             if (cfg%snow_model == 1 .and. cfg%use_filtered_wind) then
                state%precip = max(A_cur(8),0.0_RK)
@@ -389,13 +391,17 @@ contains
                   if (state%snow_h == 0) then ! Ice Cover (ice and snowice)
                      emissivity = emiss_ice
                   else ! Snow Cover
-                     ! Varies from 0.8 to 0.9 depending on snow density
-                     emissivity = 5.0e-4_RK * state%snow_dens + 6.75e-1_RK
+                     emissivity = emiss_snow
                   end if
-                  ! obs fitting factors param%p_lw and param%p_windf not applied to ice covered lake
+                  ! Incoming longwave radiation as for open water (same atmosphere: Dilley and O'Brien 1998 with the cloud
+                  ! correction of Crawford and Duchon 1999, or measured in forcing mode 5, with the fitting factor p_lw),
+                  ! absorbed with the emissivity of the surface (p_windf is not applied to the ice covered lake)
                   if (cfg%forcing_mode /= 5) then
-                     H_A = (Ha_a + Ha_b * (Vap_atm**(1.0_RK/2.0_RK))) * (1 + Ha_c * Cloud**2) * sig * (state%T_atm + 273.15_RK)**4
+                     H_A = 59.38_RK + 113.7_RK*((state%T_atm + 273.15_RK)/273.16_RK)**6 + 96.96_RK*sqrt(465*Vap_atm/(state%T_atm + 273.15_RK)*0.04_RK)
+                     emiss_A = (1 - Cloud)*H_A/sig/(state%T_atm + 273.15_RK)**4 + Cloud
+                     Lw_in = emiss_A*sig*(state%T_atm + 273.15_RK)**4
                   end if
+                  H_A = emissivity*Lw_in*param%p_lw
                   H_W = -emissivity * sig * (T_surf + 273.15_RK)**4
                   H_K = rho_air * cp_air * Hk_CH * (state%T_atm - T_surf) * state%uv10
                   sh_c = 0.622/param%p_air! Converter from absolut vapour pressure to specific humidity (Lepparanta 2015)
