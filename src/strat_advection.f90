@@ -391,10 +391,11 @@ contains
                        ' (less than two grid boxes left). Check inflow and outflow data.')
          end if
 
-         ! New values of the state variables are weighted averages
-         !determine weighting an normalization connstant
-         w_a = 0.5_RK*self%grid%Az(ubnd_fce)
-         w_b = self%grid%Az(ubnd_fce - 1)
+         ! New values of the state variables are volume-weighted averages of the two boxes (conserves heat, salt, momentum
+         ! and AED2 masses; before: weights 0.5*A_top and A_below). The top box holds the water of the volume change dh
+         ! (the state variables were updated for it), i.e. it extends from z_face(ubnd_fce - 1) to z_face(ubnd_fce) + dh.
+         w_a = (self%grid%h(ubnd_vol) + dh)*0.5_RK*(self%grid%Az(ubnd_fce - 1) + self%grid%area_at(self%grid%z_face(ubnd_fce) + dh))
+         w_b = self%grid%h(ubnd_vol - 1)*0.5_RK*(self%grid%Az(ubnd_fce - 2) + self%grid%Az(ubnd_fce - 1))
 
          ! shrink grid by one (this also updates ubnd_fce/vol)
          call self%grid%shrink(dh)
