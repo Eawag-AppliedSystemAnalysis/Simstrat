@@ -221,7 +221,11 @@ module strat_simdata
       real(RK), pointer :: u_taub => null() ! pointer attribute needed for AED2
       real(RK) :: tx, ty ! Shear stress
       real(RK) :: C10 ! Wind drag coefficient
-      real(RK) :: SST, heat, heat_snow, heat_ice, heat_snowice! Sea surface temperature and heat flux
+      real(RK) :: SST, heat ! Sea surface temperature and heat flux
+      ! Ice cover (strat_forcing -> strat_ice): energy available for melting at the surface of the snow/ice cover [W m-2],
+      ! heat conducted from the ice bottom to the surface (> 0: growth at the bottom) [W m-2] and shortwave radiation
+      ! absorbed in the snow/ice cover [W m-2] (in the snapshot at the place of the former heat_snow, heat_ice, heat_snowice)
+      real(RK) :: ice_melt_flux, ice_cond_flux, ice_sw_abs
 
       real(RK) :: T_atm ! Air temp at surface
       real(RK), dimension(:), allocatable :: rad, rad_vol ! Solar radiation (in water)
@@ -237,7 +241,7 @@ module strat_simdata
       real(RK), allocatable :: black_ice_h ! Black ice layer height [m]
       real(RK), allocatable :: white_ice_h ! Snowice layer height [m]
       real(RK) :: snow_dens ! Snow density [kg m-3]
-      real(RK) :: ice_temp ! Ice temperature [°C]
+      real(RK) :: ice_temp ! Surface temperature of the snow/ice cover [°C]
       real(RK) :: precip ! Precipiation in water eqvivalent hight [m]
 
       !For saving heatflux
@@ -364,6 +368,9 @@ contains
       self%black_ice_h = 0.0_RK
       self%white_ice_h = 0.0_RK
       self%ice_temp = 0.0_RK
+      self%ice_melt_flux = 0.0_RK
+      self%ice_cond_flux = 0.0_RK
+      self%ice_sw_abs = 0.0_RK
       self%snow_dens = rho_s_0
       self%precip = 0.0_RK 
    
@@ -421,7 +428,7 @@ contains
       write(80) self%u_taub, self%drag, self%u_taus, self%rain
       write(80) self%tx, self%ty
       write(80) self%C10
-      write(80) self%SST, self%heat, self%heat_snow, self%heat_ice, self%heat_snowice
+      write(80) self%SST, self%heat, self%ice_melt_flux, self%ice_cond_flux, self%ice_sw_abs
       write(80) self%T_atm
       call save_array(80, self%rad)
       write(80) self%albedo_data
@@ -488,7 +495,7 @@ contains
       read(81) self%u_taub, self%drag, self%u_taus, self%rain
       read(81) self%tx, self%ty
       read(81) self%C10
-      read(81) self%SST, self%heat, self%heat_snow, self%heat_ice, self%heat_snowice
+      read(81) self%SST, self%heat, self%ice_melt_flux, self%ice_cond_flux, self%ice_sw_abs
       read(81) self%T_atm
       call read_array(81, self%rad)
       read(81) self%albedo_data

@@ -27,6 +27,10 @@
 
 ! References:
 ! ------ !
+! Leppäranta, M. (2009). Modelling the formation and decay of lake ice. In G. George (Ed.), The Impact of Climate Change
+! on European Lakes (pp. 63–83). Springer. https://doi.org/10.1007/978-90-481-2945-4_5
+! Leppäranta, M. (2014). Freezing of lakes and the evolution of their ice cover. Springer. ISBN 978-3-642-29080-0
+! ------ !
 ! Saloranta, T. M., & Andersen, T. (2007).
 ! MyLake—A multi-year lake simulation model code suitable for uncertainty and sensitivity analysis simulations.
 ! Ecological Modelling, 207(1), 45–60.
@@ -41,6 +45,17 @@
 ! Dr. Love Råman Vinnå
 ! Department Surface Waters Research & Management
 ! Eawag, Seestrase 79, 6047 Kastanienbaum, Switzerland
+!
+! Revised 2026 (energy-conserving thermodynamics after Leppäranta 2014, see doc/developer/ice_model.md):
+! - the surface energy balance of the cover (strat_forcing, ice_surface_balance) gives the surface temperature, the heat
+!   conducted through ice and snow (growth at the ice bottom) and the energy for melting at the surface, at all air
+!   temperatures (before: growth from the air temperature with the MyLake/Stefan law, melting only with T_air > T_f)
+! - the ice bottom exchanges heat with the top water cell at every time step: the top cell is kept at the freezing
+!   point and its heat content above (below) it melts (freezes) ice
+! - layers: snow (top), snow ice (white ice, from flooded snow), ice (black ice, grows at the bottom); melting from
+!   above removes snow, snow ice, ice; melting from below removes ice, snow ice, snow
+! - energy that is left when the cover has melted, and the latent heat for melting snow that falls into the water at
+!   ice-off, are applied to the top water cell (before: added to state%heat after the temperature update, i.e. lost)
 module strat_ice
    use strat_forcing
    use strat_consts
@@ -61,11 +76,8 @@ module strat_ice
       procedure, pass :: update => ice_module_update
 
       ! The model itself
-      procedure, pass :: do_ice_freezing        => ice_formation
-      procedure, pass :: do_ice_melting         => ice_melting
-      procedure, pass :: do_snow_melting        => snow_melting
       procedure, pass :: do_snow_build          => snow_build
-      procedure, pass :: do_underneath_melting  => underneath_melting
+      procedure, pass :: do_snow_ice_formation  => snow_ice_formation
 
    end type
 
@@ -88,49 +100,77 @@ contains
          state%white_ice_h = model_param%w_ice_ini
          state%black_ice_h = model_param%b_ice_ini
          state%snow_h = model_param%snow_ini
+         state%total_ice_h = state%white_ice_h + state%black_ice_h
+         if (state%total_ice_h == 0) state%snow_h = 0
       end if
 
    end subroutine
 
-   ! Subroutine ice_module_update
+   ! Subroutine ice_module_update (after the temperature update; the fluxes of the snow/ice cover come from strat_forcing
+   ! at the beginning of the time step)
    subroutine ice_module_update(self, state, param)
-
       implicit none
       class(IceModule)  :: self
       class(ModelState) :: state
       class(ModelParam) :: param
+      real(RK) :: E_cell, E, f_area
+      integer :: top
 
-      !-------------------
-      ! Below freezing
-      !-------------------
-      if (param%Freez_Temp >= state%T(self%grid%ubnd_vol) .and. (state%black_ice_h + state%white_ice_h) == 0) then
-         ! Ice expanding (air temp & water temp less then Freez_Temp) no ice present
-         call self%do_ice_freezing(state, param)
-      else if ((state%black_ice_h + state%white_ice_h) > 0 .and. param%Freez_Temp >= state%T_atm) then
-         ! If ice exist and air temp < freez temp, initiate ice formation
-         call self%do_ice_freezing(state, param)
-      end if
+      top = self%grid%ubnd_vol
+      ! Heat content per m2 of lake surface of the top water cell per K [J m-2 K-1]: the cell volume is h*(Az_top + Az_bottom)/2
+      ! (same area factor as for the surface heat flux in strat_temp)
+      f_area = (self%grid%Az(self%grid%ubnd_fce) + self%grid%Az(self%grid%ubnd_fce - 1))/(2*self%grid%Az(self%grid%ubnd_fce))
+      E_cell = cp*rho_0*self%grid%h(top)*f_area
 
-      ! Snow fall addition onto ice
-      if (self%model_cfg%snow_model == 1 .and. param%snow_temp >= state%T_atm .and. (state%black_ice_h + state%white_ice_h) > 0 .and. state%precip > 0) then
-         call self%do_snow_build(state)
-      end if
-
-      !------------------
-      ! Above freezing
-      !-------------------
-      if (param%Freez_Temp < state%T_atm .and. (state%black_ice_h + state%white_ice_h) > 0) then
-         ! Melt snow
-         if (state%snow_h > 0 .and. param%snow_temp < state%T_atm .and. self%model_cfg%snow_model == 1) then
-            call self%do_snow_melting(state)
+      if (state%black_ice_h + state%white_ice_h == 0) then
+         !-------------------
+         ! Open water: ice forms when the top cell is cooled below the freezing point
+         !-------------------
+         if (state%T(top) < param%freez_temp) then
+            state%black_ice_h = (param%freez_temp - state%T(top))*E_cell/(l_h*ice_dens)
+            state%T(top) = param%freez_temp
+            state%ice_temp = param%freez_temp
+            state%snow_h = 0
+            state%snow_dens = rho_s_0
          end if
-         ! Melt ice from above
-         if (state%white_ice_h + state%black_ice_h > 0) then
-            call self%do_ice_melting(state, param)
+      else
+         !-------------------
+         ! Ice cover
+         !-------------------
+         ! Snowfall onto the ice (rain is not considered)
+         if (self%model_cfg%snow_model == 1 .and. param%snow_temp >= state%T_atm .and. state%precip > 0) then
+            call self%do_snow_build(state)
          end if
-         ! Melt ice from underneath
-         if (state%T(self%grid%ubnd_vol) > param%freez_temp .and. (state%white_ice_h + state%black_ice_h) > 0) then
-            call self%do_underneath_melting(state, param)
+
+         ! Melting at the surface (energy surplus of the surface energy balance, strat_forcing): snow, snow ice, ice
+         E = state%ice_melt_flux*state%dt
+         if (E > 0) call melt_layers(E, state%snow_h, state%white_ice_h, state%black_ice_h, state%snow_dens)
+
+         ! Snow ice formation by flooding when the snow load exceeds the buoyancy of the ice (not while the surface melts)
+         if (self%model_cfg%snow_model == 1 .and. state%snow_h > 0 .and. state%black_ice_h + state%white_ice_h > 0 &
+             .and. state%ice_melt_flux == 0) call self%do_snow_ice_formation(state)
+
+         ! Ice bottom: heat conducted to the surface freezes water, the heat content of the top water cell above the
+         ! freezing point melts ice (the top cell is kept at the freezing point under the ice)
+         if (state%black_ice_h + state%white_ice_h > 0) then
+            E = E + (state%T(top) - param%freez_temp)*E_cell - state%ice_cond_flux*state%dt
+            state%T(top) = param%freez_temp
+            if (E < 0) then
+               state%black_ice_h = state%black_ice_h - E/(l_h*ice_dens)
+               E = 0
+            else if (E > 0) then
+               call melt_layers(E, state%black_ice_h, state%white_ice_h, state%snow_h, state%snow_dens, from_below=.true.)
+            end if
+         end if
+
+         if (state%black_ice_h + state%white_ice_h == 0) then
+            ! Ice-off: remaining snow falls into the water and takes the latent heat for melting from it
+            E = E - l_h*state%snow_dens*state%snow_h
+            state%snow_h = 0
+            state%snow_dens = rho_s_0
+            ! Energy left after melting the whole cover warms (snow: cools) the top water cell
+            state%T(top) = state%T(top) + E/E_cell
+            state%ice_temp = param%freez_temp
          end if
       end if
 
@@ -139,81 +179,43 @@ contains
 
    end subroutine
 
-   !%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-   ! The Ice Model
-   !%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-
-   ! %%%%%%%%%%%%%%%%%%%%
-   ! Below freezing point
-   ! %%%%%%%%%%%%%%%%%%%%
-
-   ! Ice/snowice formation and growth
-   subroutine ice_formation(self, state, param)
+   ! Melt the layers h1, h2, h3 (in this order) with the energy E [J m-2]; on return, E is the energy left when all layers
+   ! have melted. Densities: from above snow (rho_snow), snow ice, ice; from below ice, snow ice, snow.
+   subroutine melt_layers(E, h1, h2, h3, rho_snow, from_below)
       implicit none
-      class(IceModule), intent(inout)  :: self
-      class(ModelState), intent(inout) :: state
-      class(ModelParam), intent(inout) :: param
+      real(RK), intent(inout) :: E, h1, h2, h3
+      real(RK), intent(in) :: rho_snow
+      logical, intent(in), optional :: from_below
+      real(RK) :: rho(3)
+      logical :: below
 
-      ! Define variables only used in ice_model
-      real(RK) :: P
-      real(RK) :: P_ice
-      real(RK) :: P_snow
-      real(RK) :: Freez_energy
-      real(RK) :: snow_weight
-      real(RK) :: buoyancy_ice
-      real(RK) :: snow_height_ice_mass
+      below = .false.
+      if (present(from_below)) below = from_below
+      if (below) then
+         rho = [ice_dens, snowice_dens, rho_snow]
+      else
+         rho = [rho_snow, snowice_dens, ice_dens]
+      end if
+      call melt_one(E, h1, rho(1))
+      call melt_one(E, h2, rho(2))
+      call melt_one(E, h3, rho(3))
 
-      if (state%black_ice_h == 0) then
-         ! Energy released for first ice forming
-         Freez_energy = (param%Freez_Temp - state%T(self%grid%ubnd_vol))  * cp * (self%grid%h(self%grid%ubnd_vol) * rho_0)  ![J/kg/K]*[K]*[kg] = [J]
+   contains
 
-         ! First ice thickness
-         state%black_ice_h = Freez_energy / l_h / (ice_dens*1*1) ![J] / [J/kg] / [kg/m3] / [m2] = [m]
-
-         ! Set surface temperature to freezing point
-         state%T(self%grid%ubnd_vol) = param%Freez_Temp ![°C]
-
-         ! Ice temp eq 17 in Saloranta et al. (2007).
-         state%ice_temp = 0 ![°C]
-
-      else   ! When ice cover exists
-         ! Snow and ice insulating effect eq 17 and 18 Saloranta et al. (2007).
-         P_ice = 1 / (10 * state%black_ice_h)
-
-         if (self%model_cfg%snow_model == 1) then
-            P_snow = (k_ice * state%snow_h)/(k_snow * state%black_ice_h)
+      subroutine melt_one(E, h, dens)
+         real(RK), intent(inout) :: E, h
+         real(RK), intent(in) :: dens
+         real(RK) :: E_layer
+         if (E <= 0 .or. h <= 0) return
+         E_layer = l_h*dens*h
+         if (E >= E_layer) then
+            E = E - E_layer
+            h = 0
          else
-            P_snow = 0
+            h = h - E/(l_h*dens)
+            E = 0
          end if
-
-         P = max(P_snow,P_ice)
-
-         ! Ice temp eq 17 in Saloranta et al. (2007).
-         state%ice_temp = (P*param%freez_temp + state%T_atm)/(1 + P)
-
-         ! Snow-Ice formation, if weight of snow exceeds ice buoyancy
-         if (self%model_cfg%snow_model == 1 .and. state%snow_h > 0) then
-            snow_weight = state%snow_h * state%snow_dens*1*1 ! kg
-            buoyancy_ice = state%black_ice_h*1*1 * (rho_0 - ice_dens) + state%white_ice_h*1*1 * (rho_0 - snowice_dens)!kg
-
-            if (snow_weight > buoyancy_ice) then
-               snow_height_ice_mass = snow_weight - buoyancy_ice
-               state%snow_h = state%snow_h - snow_height_ice_mass/state%snow_dens
-               state%white_ice_h  = state%white_ice_h  + snow_height_ice_mass/state%snow_dens ! Assuming water from below fills up zone needed to be flooded to achieve buoyant stability
-            end if
-         end if
-         ! Ice thickness eq. 16 in Saloranta et al. (2007).
-         state%black_ice_h = sqrt(state%black_ice_h**2 + (2*k_ice)/(ice_dens * l_h) * (param%freez_temp - state%ice_temp) * state%dt) 
-
-         ! Set surface temperature to freezing point
-         state%T(self%grid%ubnd_vol) = param%freez_temp ![°C]
-      end if
-
-      ! If melt larger than ice height, put remaining energy to water and set ice height to zero
-      if (state%black_ice_h < 0) then
-         state%heat = state%heat + (l_h * ice_dens * (-1 * state%black_ice_h) / state%dt) ![J/kg] * [kg/m3] * [m] / [s] = [J/sm2] = [W/m2]
-         state%black_ice_h = 0
-      end if
+      end subroutine
 
    end subroutine
 
@@ -251,176 +253,22 @@ contains
 
    end subroutine
 
-   ! %%%%%%%%%%%%%%%%%%%%
-   ! Above freezing point
-   ! %%%%%%%%%%%%%%%%%%%%
-
-   ! Snow melting from above through sublimation (l_e ~= 0) or non-sublimation (l_e = 0) (i.e. solid to gas (l_h + l_e))
-   subroutine snow_melting(self, state)
+   ! Snow ice formation, if the weight of the snow exceeds the buoyancy of the ice (Saloranta 2000): the flooded snow
+   ! (the part of the snow mass above the buoyancy limit) becomes snow ice of the same thickness
+   subroutine snow_ice_formation(self, state)
       implicit none
       class(IceModule) :: self
       class(ModelState) :: state
-      ! Define variables only used in snow_model
-      real(RK) :: Melt_energy1
-      real(RK) :: MeltHeight1
-      real(RK) :: Melt_ice
-      real(RK) :: MeltHeightIce
+      real(RK) :: snow_weight, buoyancy_ice, dh
 
-      ! Melt Snow from atmosphere
-      Melt_energy1 = state%heat_snow * state%dt * 1 * 1 ! [W/m2] * [s] * [m2] = [J]
-      MeltHeight1 = Melt_energy1 / (l_h + l_e) / (state%snow_dens * 1 * 1) ! [J] / [J/kg] / [kg/m3] / [m2] = [m]
-      if (MeltHeight1 < 0) then ! Do not add snow from above, only melt snow
-         Melt_energy1 = 0
-         MeltHeight1 = 0
-      end if
-      ! Change the snow height
-      state%snow_h = state%snow_h - MeltHeight1! [m]
-
-      ! If melting energy larger than required, put remaining energy to melting of snowice / ice and set snow height to zero
-      if (state%snow_h < 0) then
-         Melt_ice = (l_h + l_e) * state%snow_dens * (1 * 1) * (-1 * state%snow_h)! [J/kg]  [kg/m3]  [m2]  [m] = [J]
-         state%snow_h = 0
-         if (state%white_ice_h > 0) then
-            MeltHeightIce = Melt_ice / (l_h + l_e) / (snowice_dens * 1 * 1) ! [J] / [J/kg] / [kg/m3] / [m2] = [m]
-            state%white_ice_h = state%white_ice_h - MeltHeightIce! [m]
-            if (state%white_ice_h < 0) then
-               Melt_ice = (l_h + l_e) * snowice_dens * (1 * 1) * (-1 * state%white_ice_h)! [J/kg]  [kg/m3]  [m2]  [m] = [J]
-               state%white_ice_h = 0
-               MeltHeightIce = Melt_ice / (l_h + l_e) / (ice_dens * 1 * 1) ! [J] / [J/kg] / [kg/m3] / [m2] = [m]
-               state%black_ice_h = state%black_ice_h - MeltHeightIce ! [m]
-               ! If melt larger than ice height, put remaining energy to water and set ice height to zero
-               if (state%black_ice_h < 0) then
-                  state%heat = state%heat + (l_h * ice_dens * (-1 * state%black_ice_h) / state%dt) ! [J/kg] * [kg/m3] * [m] / [s] = [J/sm2] = [W/m2]
-                  state%black_ice_h = 0
-               end if
-            end if
-         else if (state%white_ice_h == 0 .and. state%black_ice_h > 0 ) then
-            MeltHeightIce = Melt_ice / (l_h + l_e) / (ice_dens * 1 * 1) ! [J] / [J/kg] / [kg/m3] / [m2] = [m]
-            state%black_ice_h = state%black_ice_h - MeltHeightIce ! [m]
-            ! If melt larger than ice height, put remaining energy to water and set ice height to zero
-            if (state%black_ice_h < 0) then
-               state%heat = state%heat + (l_h  * ice_dens * (-1 * state%black_ice_h) / state%dt) ! [J/kg] * [kg/m3] * [m] / [s] = [J/sm2] = [W/m2]
-               state%black_ice_h = 0
-            end if
-         end if
-      else
-         Melt_ice = 0
-      end if
-   end subroutine
-
-   ! Ice melting from above through sublimation (l_e ~= 0) or non-sublimation (l_e = 0) (i.e. solid to gas (l_h + l_e))
-   subroutine ice_melting(self, state, param)
-      implicit none
-      class(IceModule) :: self
-      class(ModelState) :: state
-      class(ModelParam) :: param
-      ! Define variables only used in ice_model
-      real(RK) :: Melt_energy2, Melt_energy3
-      real(RK) :: MeltHeight2, MeltHeight3
-      real(RK) :: Melt_ice, MeltHeightIce
-
-
-      ! Melt snowice from atmosphere
-       Melt_energy2 = state%heat_snowice * state%dt * 1 * 1 ! [W/m2] * [s] * [m2] = [J]
-      ! Melt ice from atmosphere
-       Melt_energy3 = state%heat_ice * state%dt * 1 * 1 ! [W/m2] * [s] * [m2] = [J]
-
-      ! Snowice
-      if (state%snow_h == 0) then ! Free surface
-         MeltHeight2 = Melt_energy2 / (l_h + l_e) / (snowice_dens * 1 * 1) ! [J] / [J/kg] / [kg/m3] / [m2] = [m]
-      else if (state%snow_h > 0 .and. state%black_ice_h == 0) then ! Layer above and none below
-         MeltHeight2 = Melt_energy2 / (l_h) / (snowice_dens * 1 * 1) ! [J] / [J/kg] / [kg/m3] / [m2] = [m]
-      else ! Layer above and below, melt snow
-         state%heat_snow = Melt_energy2 / state%dt
-         call self%do_snow_melting(state)
-         MeltHeight2 = 0
-      end if
-      if (MeltHeight2 < 0) then ! Do not add ice, only melt.
-         Melt_energy2 = 0;
-         MeltHeight2 = 0;
-      end if
-      ! Ice
-      if (state%snow_h + state%white_ice_h == 0) then ! Free surface
-         MeltHeight3 = Melt_energy3 / (l_h + l_e) / (ice_dens * 1 * 1) ! [J] / [J/kg] / [kg/m3] / [m2] = [m]
-      else if (state%snow_h + state%white_ice_h > 0) then ! Layer above and none below
-         MeltHeight3 = Melt_energy3 / (l_h) / (ice_dens * 1 * 1) ! [J] / [J/kg] / [kg/m3] / [m2] = [m]
-      end if
-      if (MeltHeight3 < 0) then ! Do not add ice from above, only melt
-         Melt_energy3 = 0;
-         MeltHeight3 = 0;
+      snow_weight = state%snow_h*state%snow_dens ! [kg m-2]
+      buoyancy_ice = state%black_ice_h*(rho_0 - ice_dens) + state%white_ice_h*(rho_0 - snowice_dens) ! [kg m-2]
+      if (snow_weight > buoyancy_ice) then
+         dh = min((snow_weight - buoyancy_ice)/state%snow_dens, state%snow_h)
+         state%snow_h = state%snow_h - dh
+         state%white_ice_h = state%white_ice_h + dh
       end if
 
-      ! New snowice height
-      state%white_ice_h = state%white_ice_h - MeltHeight2! [m]
-      MeltHeightIce = 0
-      ! If melting energy larger than required, put remaining energy to melting of ice and set snowice height to zero
-      if (state%white_ice_h < 0 .and. state%black_ice_h > 0) then
-         Melt_ice = (l_h + l_e) * snowice_dens * (1 * 1) * (-1 * state%white_ice_h) ! [J/kg]  [kg/m3] [m2] [m] = [J]
-         state%white_ice_h = 0
-         MeltHeightIce = Melt_ice / (l_h + l_e) / (ice_dens * 1 * 1) ! [J] / [J/kg] / [kg/m3] / [m2] = [m]
-      else if (state%white_ice_h < 0 .and. state%black_ice_h == 0) then ! If melt larger than snowice hight, put remaining energy to water and set snowice hight to zero
-         state%heat = state%heat + (l_h * snowice_dens * (-1 * state%white_ice_h) / state%dt) ! [J/kg] * [kg/m3] * [m] / [s] = [J/sm2] = [W/m2]
-         state%white_ice_h = 0
-      end if
-
-      ! New ice height
-      state%black_ice_h = state%black_ice_h - MeltHeight3 - MeltHeightIce ! [m]
-      ! If melt larger than ice height, put remaining energy to water and set ice height to zero
-      if (state%black_ice_h < 0) then
-         state%heat = state%heat + (l_h * ice_dens * (-1 * state%black_ice_h) / state%dt) ! [J/kg] * [kg/m3] * [m] / [s] = [J/sm2] = [W/m2]
-         state%black_ice_h = 0
-      end if
-
-      ! Set ice temp to freez point
-      state%ice_temp = 0 ![°C]
-   end subroutine
-
-   ! Melt ice from below (l_h), while keeping freez temperature in the interface between ice and water
-   subroutine underneath_melting(self, state, param)
-      implicit none
-      class(IceModule) :: self
-      class(ModelState) :: state
-      class(ModelParam) :: param
-      ! Define variables only used in snow_model
-      real(RK) :: Melt_energy2
-      real(RK) :: MeltHeight2
-
-      Melt_energy2 = (state%T(self%grid%ubnd_vol) - param%freez_temp)  * cp * (self%grid%h(self%grid%ubnd_vol) * rho_0)  ! [J/kg/K]*[K]*[kg] = [J]
-      if (state%black_ice_h > 0) then
-         MeltHeight2 = Melt_energy2 / l_h / (ice_dens * 1 * 1) ! [J] / [J/kg] / [kg/m3] / [m2] = [m]
-      else if (state%black_ice_h == 0 .and. state%white_ice_h > 0) then
-         MeltHeight2 = Melt_energy2 / l_h / (snowice_dens * 1 * 1) ! [J] / [J/kg] / [kg/m3] / [m2] = [m]
-      end if
-      if (MeltHeight2 < 0) then !Do not add ice from below, only melt
-         Melt_energy2 = 0;
-         MeltHeight2 = 0;
-      end if
-
-      ! Set surface water temperature to freezing point
-      state%T(self%grid%ubnd_vol) = param%freez_temp ![°C]
-
-      ! New ice height
-      if (state%black_ice_h > 0) then
-         state%black_ice_h = state%black_ice_h - MeltHeight2 ! [m]
-      else if (state%black_ice_h == 0 .and. state%white_ice_h > 0) then
-         state%white_ice_h = state%white_ice_h - MeltHeight2 ! [m]
-      end if
-
-      ! If melt larger than ice height, put remaining energy to water and set ice height to zero
-      if (state%black_ice_h < 0) then
-         state%heat = state%heat + (l_h * ice_dens * (-1 * state%black_ice_h) / state%dt) ! [J/kg] * [kg/m3] * [m] / [s] = [J/sm2] = [W/m2]
-         state%black_ice_h = 0
-      end if
-      if (state%white_ice_h < 0) then ! Open water
-         state%heat = state%heat + l_h * (snowice_dens * (-1 * state%white_ice_h)) / state%dt ! [J/kg] * [kg/m3] * [m] / [s] = [J/sm2] = [W/m2]
-         state%white_ice_h = 0
-      end if
-      if (state%white_ice_h == 0 .and. state%black_ice_h == 0 .and. state%snow_h > 0) then
-         state%heat = state%heat + l_h * (state%snow_dens * (state%snow_h)) / state%dt ! [J/kg] * [kg/m3] * [m] / [s] = [J/sm2] = [W/m2]
-         state%snow_h = 0
-         state%snow_dens = rho_s_0
-      end if
    end subroutine
 
 end module
-

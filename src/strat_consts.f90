@@ -47,17 +47,16 @@
      real(RK), parameter     :: eps_min = 1.0e-15_RK ! Min value allowed for TKE dissipation
      real(RK), parameter     :: avh_min = 1.0e-8_RK ! Min value allowed for turbulent viscosity at boundaries
 
-    ! *** Ice Parameters
-     real(RK), parameter     :: k_ice = 2.22_RK ! Thermal conductivity ice at 0°C WaterTemp (W K-1 m-1)
-     real(RK), parameter     :: k_snow = 0.2_RK ! Thermal conductivity snow at 0°C WaterTemp (W K-1 m-1)
+    ! *** Ice Parameters (strat_ice, ModelConfig.IceModel = 1)
+     real(RK), parameter     :: k_ice = 2.22_RK ! Thermal conductivity of ice at 0 °C [W/m/K] (also used for snow ice)
+     ! Thermal conductivity of snow: k_ice*(rho_snow/1000)**1.885 [W/m/K] (Yen 1981; 0.16 at 250 kg/m3, 0.48 at 450 kg/m3), in strat_forcing
+     real(RK), parameter     :: k_snow_exp = 1.885_RK ! Exponent of the snow conductivity (Yen 1981)
      real(RK), parameter     :: l_h = 3.34e+5_RK! Latent heat of melting, [J kg-1]
-     real(RK), parameter     :: l_e = 0 !2.265e+6_RK! Latent heat of evaporation, [J kg-1], l_e = 0 => non-sublimation or l_e ~= 0 => sublimation (i.e. solid to gas)  
      real(RK), parameter     :: l_s = 2.834e+6_RK ! Latent heat of sublimation (melting + evaporation) [J kg-1]
      real(RK), parameter     :: ice_dens = 916.2_RK !ice density kg m-3
      real(RK), parameter     :: snowice_dens = 875_RK !snow ice density  [kg m-3] Saloranta 2000
      real(RK), parameter     :: rho_s_0 = 250_RK ! New snowfall density [kg/m3]
      real(RK), parameter     :: rho_s_max = 450_RK ! maximum (wet) snow dens [kg/m3]
-     real(RK), parameter     :: cp_s = 2090_RK ! Mean snow heat capacity (-5°C) [J/kg/K]
      real(RK), parameter     :: emiss_water = 0.97_RK ! Emissivity water
      real(RK), parameter     :: emiss_ice = 0.98_RK   ! Emissivity ice and snow ice
      real(RK), parameter     :: emiss_snow = 0.98_RK  ! Emissivity snow (0.97-0.99, Warren 1982; independent of the density)
