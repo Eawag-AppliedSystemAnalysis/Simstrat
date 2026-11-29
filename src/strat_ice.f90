@@ -77,6 +77,7 @@ module strat_ice
 
       ! The model itself
       procedure, pass :: do_snow_build          => snow_build
+      procedure, pass :: do_snow_compaction     => snow_compaction
       procedure, pass :: do_snow_ice_formation  => snow_ice_formation
 
    end type
@@ -138,17 +139,20 @@ contains
          ! Ice cover
          !-------------------
          ! Snowfall onto the ice (rain is not considered)
-         if (self%model_cfg%snow_model == 1 .and. param%snow_temp >= state%T_atm .and. state%precip > 0) then
-            call self%do_snow_build(state)
+         if (self%model_cfg%snow_model == 1) then
+            if (param%snow_temp >= state%T_atm .and. state%precip > 0) call self%do_snow_build(state)
+            if (state%snow_h > 0) call self%do_snow_compaction(state)
          end if
 
          ! Melting at the surface (energy surplus of the surface energy balance, strat_forcing): snow, snow ice, ice
          E = state%ice_melt_flux*state%dt
          if (E > 0) call melt_layers(E, state%snow_h, state%white_ice_h, state%black_ice_h, state%snow_dens)
 
-         ! Snow ice formation by flooding when the snow load exceeds the buoyancy of the ice (not while the surface melts)
+         ! Snow ice formation by flooding when the snow load exceeds the buoyancy of the ice (not while the surface melts);
+         ! the latent heat of the flooding water that freezes is conducted to the surface instead of the heat from the
+         ! ice bottom (less growth at the bottom)
          if (self%model_cfg%snow_model == 1 .and. state%snow_h > 0 .and. state%black_ice_h + state%white_ice_h > 0 &
-             .and. state%ice_melt_flux == 0) call self%do_snow_ice_formation(state)
+             .and. state%ice_melt_flux == 0) call self%do_snow_ice_formation(state, E)
 
          ! Ice bottom: heat conducted to the surface freezes water, the heat content of the top water cell above the
          ! freezing point melts ice (the top cell is kept at the freezing point under the ice)
@@ -225,40 +229,42 @@ contains
       class(IceModule) :: self
       class(ModelState) :: state
       real(RK) :: snow_h_new
-      real(RK) :: Ws, ChangSnowDens
 
-      ! Calculate new snow height
-      snow_h_new = (state%precip / 3600) * state%dt * (rho_0 / rho_s_0) ! Go from m/h to m/s and increase volume from water to snow
+      ! New snow height (precipitation in m/h water equivalent)
+      snow_h_new = (state%precip/3600)*state%dt*(rho_0/rho_s_0)
 
-      ! Calculate snow density due to compression of snow layer, Yen (1981)
-      Ws = (snow_h_new * rho_s_0) / (rho_0 * 1 * 1)  ! [m water equivalent]
-      ! Compression Yen (1981) eq. 7
-      ChangSnowDens = state%snow_dens * C01 * Ws * exp(-C02 * state%snow_dens) * state%dt
-      ! Compress old snow layer
-      state%snow_h = state%snow_h * (state%snow_dens /(state%snow_dens + ChangSnowDens))
-
-      ! Adjust density
-      state%snow_dens = state%snow_dens + ChangSnowDens
-
-      ! Combine the old and the new snow layer
-      ! Create new density from old and new density
-      state%snow_dens  = (state%snow_dens * state%snow_h + rho_s_0 * snow_h_new) / (state%snow_h + snow_h_new)
-      ! Update snow height
+      ! Combine the old and the new snow layer (mass-weighted density)
+      state%snow_dens = (state%snow_dens*state%snow_h + rho_s_0*snow_h_new)/(state%snow_h + snow_h_new)
       state%snow_h = state%snow_h + snow_h_new
 
-      ! Maximum allowed snow density
-      if (state%snow_dens > rho_s_max) then
-         state%snow_dens = rho_s_max
+   end subroutine
+
+   ! Compaction of the snow layer under its own weight, Yen (1981) eq. 7: d(rho)/dt = C1*W*rho*exp(-C2*rho) with the load
+   ! W [m water equivalent] in the middle of the layer (half of the snow water equivalent); the snow mass is conserved
+   ! (before: only the load of the new snow, only during snowfall)
+   subroutine snow_compaction(self, state)
+      implicit none
+      class(IceModule) :: self
+      class(ModelState) :: state
+      real(RK) :: Ws, dens_new
+
+      Ws = 0.5_RK*state%snow_h*state%snow_dens/rho_0
+      dens_new = min(state%snow_dens + state%snow_dens*C01*Ws*exp(-C02*state%snow_dens)*state%dt, rho_s_max)
+      if (dens_new > state%snow_dens) then
+         state%snow_h = state%snow_h*state%snow_dens/dens_new
+         state%snow_dens = dens_new
       end if
 
    end subroutine
 
    ! Snow ice formation, if the weight of the snow exceeds the buoyancy of the ice (Saloranta 2000): the flooded snow
-   ! (the part of the snow mass above the buoyancy limit) becomes snow ice of the same thickness
-   subroutine snow_ice_formation(self, state)
+   ! (the part of the snow mass above the buoyancy limit) becomes snow ice of the same thickness. The latent heat released
+   ! by the freezing flooding water (snow ice density minus snow density) is added to E [J m-2], the energy at the ice bottom.
+   subroutine snow_ice_formation(self, state, E)
       implicit none
       class(IceModule) :: self
       class(ModelState) :: state
+      real(RK), intent(inout) :: E
       real(RK) :: snow_weight, buoyancy_ice, dh
 
       snow_weight = state%snow_h*state%snow_dens ! [kg m-2]
@@ -267,6 +273,7 @@ contains
          dh = min((snow_weight - buoyancy_ice)/state%snow_dens, state%snow_h)
          state%snow_h = state%snow_h - dh
          state%white_ice_h = state%white_ice_h + dh
+         E = E + l_h*max(snowice_dens - state%snow_dens, 0.0_RK)*dh
       end if
 
    end subroutine
