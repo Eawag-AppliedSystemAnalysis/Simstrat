@@ -52,6 +52,7 @@
      real(RK), parameter     :: k_snow = 0.2_RK ! Thermal conductivity snow at 0°C WaterTemp (W K-1 m-1)
      real(RK), parameter     :: l_h = 3.34e+5_RK! Latent heat of melting, [J kg-1]
      real(RK), parameter     :: l_e = 0 !2.265e+6_RK! Latent heat of evaporation, [J kg-1], l_e = 0 => non-sublimation or l_e ~= 0 => sublimation (i.e. solid to gas)  
+     real(RK), parameter     :: l_s = 2.834e+6_RK ! Latent heat of sublimation (melting + evaporation) [J kg-1]
      real(RK), parameter     :: ice_dens = 916.2_RK !ice density kg m-3
      real(RK), parameter     :: snowice_dens = 875_RK !snow ice density  [kg m-3] Saloranta 2000
      real(RK), parameter     :: rho_s_0 = 250_RK ! New snowfall density [kg/m3]

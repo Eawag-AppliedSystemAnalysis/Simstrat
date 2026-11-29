@@ -401,7 +401,7 @@ contains
                   sh_c = 0.622/param%p_air! Converter from absolut vapour pressure to specific humidity (Lepparanta 2015)
                   qa  = sh_c * Vap_atm! Specific humidity air
                   q0  = sh_c * 6.11! Specific humidity for saturation levels (6.11 mbar) at surface (ice) at 0°C (Lepparanta 2015)
-                  H_V = rho_air * (l_h + l_e) * Hv_CE * (qa - q0) * state%uv10 ! Through sublimation (solid to gas)
+                  H_V = rho_air * l_s * Hv_CE * (qa - q0) * state%uv10 ! Sublimation/deposition: latent heat of sublimation (was l_h + l_e = l_h, 8.5 times too small)
                else ! If no melting only considering penetraiting solar radiation since ice formation is parameterised towards temperature
                   H_A = 0
                   H_W = 0
