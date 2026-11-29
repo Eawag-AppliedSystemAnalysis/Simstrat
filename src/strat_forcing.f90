@@ -419,20 +419,23 @@ contains
                if (H_tot < 0) then
                   H_tot = 0
                end if
+               ! The UV and NIR part of the shortwave radiation (fraction beta_sol) is absorbed at the surface of the cover
+               H_tot = H_tot + F_glob*param%beta_sol
 
                ! No heat flux at the water surface under ice; LRV added lambda_snow_ice
                ! Shortwave radiation transmitted through snow, snowice and ice (Leppäranta, M. (2014), Eq. 6.12; works also when x_h = 0),
                ! split into the PAR part and the UV and NIR part (absorbed in strat_temp)
                state%heat = 0.0_RK
+               ! (PAR part only; the UV and NIR part does not reach the water)
                state%rad0 = F_glob * exp(-lambda_snow*state%snow_h - lambda_snowice*state%white_ice_h - lambda_ice*state%black_ice_h) * (1 - param%beta_sol)
-               state%rad0_nir = F_glob * exp(-lambda_snow*state%snow_h - lambda_snowice*state%white_ice_h - lambda_ice*state%black_ice_h) * param%beta_sol
+               state%rad0_nir = 0.0_RK
 
                ! Heat flux into snow, ice or snowice layer.
                ! Light absorption each layer
                ! Leppäranta, M. (2014), Eq. 6.12
-               F_snow    = F_glob * (1 - exp(-lambda_snow*state%snow_h))
-               F_snowice = F_glob * (exp(-lambda_snow*state%snow_h) - exp(-lambda_snow*state%snow_h - lambda_snowice*state%white_ice_h))
-               F_ice     = F_glob * (exp(-lambda_snow*state%snow_h - lambda_snowice*state%white_ice_h) - exp(-lambda_snow*state%snow_h - lambda_snowice*state%white_ice_h - lambda_ice*state%black_ice_h))
+               F_snow    = F_glob * (1 - param%beta_sol) * (1 - exp(-lambda_snow*state%snow_h))
+               F_snowice = F_glob * (1 - param%beta_sol) * (exp(-lambda_snow*state%snow_h) - exp(-lambda_snow*state%snow_h - lambda_snowice*state%white_ice_h))
+               F_ice     = F_glob * (1 - param%beta_sol) * (exp(-lambda_snow*state%snow_h - lambda_snowice*state%white_ice_h) - exp(-lambda_snow*state%snow_h - lambda_snowice*state%white_ice_h - lambda_ice*state%black_ice_h))
                if (F_snow < 0 .or. F_snowice < 0 .or. F_ice < 0 .or. state%heat < 0 .or. state%rad0 < 0) then
                   call error('Negative heat flux not allowed for melting.')
                end if

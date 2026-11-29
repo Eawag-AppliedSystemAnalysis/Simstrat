@@ -65,6 +65,8 @@
      real(RK), parameter     :: C02 = 21.0_RK / 1000_RK !snow compresion in [m^3/kg] initaly [m^3/Mg], from Yen (1981) page 5
      real(RK), parameter     :: Hk_CH = 1.5e-3_RK !convectiv bulk exchange coefficient, Matti Leppäranta 2009 and Gill 1982
      real(RK), parameter     :: Hv_CE = 1.5e-3_RK !latent bulk exchange coefficient, Matti Leppäranta 2009 and Gill 1982
+     ! Attenuation of the PAR part (fraction 1 - beta_sol) of the shortwave radiation in snow, snow ice and ice (Leppäranta 2014,
+     ! Eq. 6.12); the UV and NIR part (fraction beta_sol) is absorbed at the surface of the snow/ice cover
      real(RK), parameter     :: lambda_snow = 24_RK ! lambda (light absorption) snow [m-1]
      real(RK), parameter     :: lambda_snowice = 3_RK ! lambda (light absorption) white ice [m-1]
      real(RK), parameter     :: lambda_ice = 1_RK ! lambda (light absorption) black ice [m-1]
