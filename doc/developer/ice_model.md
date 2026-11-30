@@ -24,6 +24,7 @@ balance. Input files, parameters and the snapshot format are unchanged.
 | P12 | Snow compaction (Yen 1981) only during snowfall and only with the load of the new snow. | Snow density stayed near 250 kg/m3. | Fixed: compaction at every time step with the load in the middle of the snow layer. |
 | P13 | Snow ice formation (flooding) only in cold air; the latent heat of the freezing flood water was not accounted for. | Ice from lake water without energy. | Fixed: at every time step without surface melt; the latent heat reduces the growth at the ice bottom. |
 | P14 | Heat content of the top cell computed with the cell height only (`cp·rho·h`), without the area factor used for the surface flux in `strat_temp`. | Small energy error in lakes with a strongly sloping shore. | Fixed: `cp·rho·h·(A_top + A_bottom)/(2 A_top)`. |
+| P15 | (Revision itself, found 30.11.2026) The turbulent heat fluxes at the ice surface used the wind scaled with the calibrated `f_wind` (0.1-0.3 in many small lakes). | Too little heat from warm air: ice too thick and too long (Bichelsee 0.38 m, ice-off day 85 vs 64; PEST stuck). Over open water, free convection keeps the winter fluxes nearly independent of `f_wind`. | Fixed: measured wind (`uv10/f_wind`) for the ice surface fluxes; `f_wind` only for wind stress and mixing. |
 
 Remaining simplifications (not changed, part of the approach):
 
@@ -31,6 +32,8 @@ Remaining simplifications (not changed, part of the approach):
 - The heat content of the top water cell is exchanged with the ice instantly (no under-ice boundary layer); the heat flux from the water is whatever the k-epsilon model delivers to the top cell.
 - Constant albedos (snow 0.7, snow ice 0.35, ice 0.25), no ageing of snow; constant attenuation coefficients.
 - Rain on snow/ice and snow falling into open water are not considered (no mass or latent heat), meltwater leaves the cover at 0 °C.
+  (Tested 29.11.2026: removing the latent heat of snow falling into open water from the surface water changed the Joux ice-on by
+  at most 1-3 days and did not produce the missed ice winters; RMSE 0.880 -> 0.895 after recalibration. Not included.)
 - Ice forms only when the whole top cell (typically 0.3-0.5 m) is cooled to the freezing point.
 - No wind stress under ice; the wind still drives the sensible and latent heat flux at the ice surface.
 
@@ -44,7 +47,7 @@ Layers from top: snow (h_s, density rho_s), snow ice (white ice, h_w), ice (blac
   `rad0 = F (1 - beta_sol) exp(-lambda_s h_s - lambda_w h_w - lambda_b h_b)`, `rad0_nir = 0`;
   absorbed by the cover: `F - rad0`.
 - Longwave: `eps L_in p_lw - eps sigma T0^4` (eps = 0.98 for snow and ice, L_in as over open water).
-- Sensible/latent: `rho_a c_a C_H U (T_a - T0)`, `rho_a L_s C_E U (q_a - q_s,ice(T0))`, C_H = C_E = 1.5e-3, U = wind at 10 m (× f_wind).
+- Sensible/latent: `rho_a c_a C_H U (T_a - T0)`, `rho_a L_s C_E U (q_a - q_s,ice(T0))`, C_H = C_E = 1.5e-3, U = measured wind at 10 m (without f_wind, P15).
 - Conduction: `(T_f - T0)/R`, `R = (h_b + h_w)/k_ice + h_s/k_snow`, `k_snow = k_ice (rho_s/1000)^1.885`.
 - Balance `Q0(T0) + (T_f - T0)/R = 0`, solved by a safeguarded Newton iteration. If Q0(T_f) >= 0, T0 = T_f and
   Q0(T_f) is the melt flux at the surface (`ice_melt_flux`); otherwise the conduction flux `ice_cond_flux` grows ice.

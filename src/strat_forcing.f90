@@ -180,7 +180,7 @@ contains
       real(RK) :: fu, Vap_wat, heat0, emissivity, dTv
       real(RK) :: T_surf, F_glob, Vap_atm, Cloud
       real(RK) :: H_A, H_K, H_V, H_W, emiss_A
-      real(RK) :: Lw_in, trans
+      real(RK) :: Lw_in, trans, U_ice
       associate (cfg=>self%cfg, param=>self%param)
 
       if((state%snow_h + state%white_ice_h + state%black_ice_h) > 0) then ! Ice cover
@@ -409,7 +409,15 @@ contains
                end if
                Lw_in = emissivity*Lw_in*param%p_lw
 
-               call ice_surface_balance(state, param%freez_temp, param%p_air, Lw_in, emissivity, Vap_atm, H_A, H_W, H_K, H_V)
+               ! Turbulent heat fluxes at the ice surface with the measured wind (without f_wind): f_wind calibrates the wind
+               ! stress and mixing in the lake (often 0.1-0.3 in small lakes) and must not suppress the heat exchange of the
+               ! ice with the air (over open water, free convection keeps the winter fluxes nearly independent of f_wind)
+               if (param%f_wind > 0) then
+                  U_ice = state%uv10/param%f_wind
+               else
+                  U_ice = state%uv10
+               end if
+               call ice_surface_balance(state, param%freez_temp, param%p_air, Lw_in, emissivity, Vap_atm, U_ice, H_A, H_W, H_K, H_V)
 
                ! No heat flux at the water surface under ice (exchange at the ice bottom in strat_ice)
                state%heat = 0.0_RK
@@ -466,10 +474,10 @@ contains
 
    ! Surface energy balance of the snow/ice cover (Leppäranta 2014, Ch. 6): surface temperature T0 (state%ice_temp), heat
    ! conducted through the cover (state%ice_cond_flux) and energy for melting at the surface (state%ice_melt_flux)
-   subroutine ice_surface_balance(state, T_f, p_air, Lw_in, emissivity, Vap_atm, H_A, H_W, H_K, H_V)
+   subroutine ice_surface_balance(state, T_f, p_air, Lw_in, emissivity, Vap_atm, U, H_A, H_W, H_K, H_V)
       implicit none
       class(ModelState) :: state
-      real(RK), intent(in) :: T_f, p_air, Lw_in, emissivity, Vap_atm
+      real(RK), intent(in) :: T_f, p_air, Lw_in, emissivity, Vap_atm, U ! U: wind speed at 10 m for the heat fluxes [m/s]
       real(RK), intent(out) :: H_A, H_W, H_K, H_V
       real(RK) :: R, T0, T_lo, T_hi, g, dg, c_k, c_v, e_s, k_snow
       integer :: i
@@ -479,8 +487,8 @@ contains
       R = (state%black_ice_h + state%white_ice_h)/k_ice + state%snow_h/k_snow
 
       ! Bulk transfer of sensible and latent heat (Leppäranta 2009), latent heat of sublimation, specific humidity 0.622*e/p_air
-      c_k = rho_air*cp_air*Hk_CH*state%uv10
-      c_v = rho_air*l_s*Hv_CE*state%uv10*0.622_RK/p_air
+      c_k = rho_air*cp_air*Hk_CH*U
+      c_v = rho_air*l_s*Hv_CE*U*0.622_RK/p_air
 
       ! Net heat flux into the surface at the melting point: if >= 0, the surface melts
       call surface_flux(T_f, g, dg)
