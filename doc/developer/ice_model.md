@@ -94,3 +94,68 @@ Klöntalersee: ice-off median day 98 (old), 114 (new, old par.), 108 (new, cal.)
 May -4 °C) is the same in all versions.
 
 Ice-free lake (Murten, 1500 days): output identical to the old build.
+
+## 4. Tests with the P15 build (30.11.-01.12.2026)
+
+Build `simstrat_linux_305_much_improved2_sedheat_ice2` (P15), setup as in §3, `snow_temp` bounds 0-3 °C, local
+calibrations (calibrate_local.py, --setup improved --multistart auto) in `operational-simstrat/calibration/icecmp_*`.
+
+### 4.1 Calibrated parameters
+
+RMSE overall [°C]; A = a_seiche, f_wind, p_lw, snow_temp; B = p_windf instead of p_lw (p_lw = 1); C = B + p_sw_water;
+D = all five (a_seiche, f_wind, p_lw, p_windf, snow_temp):
+
+| Lake | A | B | C | D |
+|------|---|---|---|---|
+| Joux | 0.879 | 0.842 | **0.793** | 0.828 |
+| Klöntalersee | 1.638 | 1.487 | **1.414** | 1.457 |
+| Brenet | 1.215 | 1.150 | 1.158 | **1.143** |
+| Bichelsee | 1.200 | 0.990 | 0.992 | **0.973** |
+| Chavonnes | 2.025 | 2.968 | 2.100 | **1.752** |
+| Lioson | 2.257 | 3.471 | 2.659 | **2.023** |
+
+D is better than A for all lakes and the only setup that does not degrade the alpine lakes. p_windf reaches the upper
+bound 1.5 in 4 of 6 lakes. Joux ice dates (5 observed winters): ice-off MAE A 5.0, B 6.6, C 9.6, D 5.6 d; ice-on MAE
+A 13.2, B 10.8, C 5.6, D 11.0 d (C: less open-water cooling in autumn, but ice-off ~10 d early and no ice in 2018,
+2021, 2025). Winters 2009/10 and 2014/15 with observed ice are missed by all versions; A, B and D form a few days of
+ice in 2013/14 (none observed).
+
+### 4.2 Sensitivity tests (fixed parameters)
+
+- Ice-surface wind `f_wind`-scaled with a minimum transfer speed U0 instead of the measured wind (P15): U0 = 0 never
+  melts the ice at Bichelsee; U0 = 2 m/s gives Bichelsee 1.226, Lioson 2.447, Chavonnes 2.028, Joux 0.872 -> no gain,
+  P15 kept.
+- Snow albedo: constant 0.8 instead of 0.7 improves Lioson (2.257 -> 1.784, ice-off day 147 -> 160) and Chavonnes
+  (2.025 -> 1.873) but degrades Joux (0.879 -> 0.902) and Bichelsee (1.191 -> 1.254). Temperature-dependent (Winton/CSIM
+  type) and age-dependent (CLASS type) snow albedo: Lioson 2.356 / 2.100, Chavonnes 2.082 / 1.921. Not adopted. (GLM:
+  Vavrus et al. 1996, snow 0.7 below -5 °C to 0.5 at 0 °C, thin-snow blending; GOTM/STIM: Winton 0.85 minus 0.12 near
+  melting, or MyLake constant 0.3.)
+- Air temperature of the forcing at Lioson/Chavonnes (Col des Mosses, 1412 m, lapse rate 0.65 K/100 m): the measured
+  lapse rate Col des Mosses - Les Diablerets is 0.38-0.60 K/100 m, so the forcing is rather too cold -> not the cause of
+  the warm summer bias.
+
+### 4.3 Alpine lakes (Lioson, Chavonnes): precipitation and meltwater
+
+- Precipitation: Col des Mosses has hourly data from Oct 2015; 1981-2015 was filled from Pully with the legacy rescaling
+  (-28 % compared to the daily totals at Col des Mosses). With the monthly ratio gap filling (operational-simstrat branch
+  `precipitation-gap-fill`) about -14 to -18 %, mostly a change of the station ratio (1.42 in 1995-2014, 1.22 in
+  2016-2025). Recalibrated: A Lioson 2.257 -> 2.123, Chavonnes 2.025 -> 1.938 (E); D 2.023 -> 1.937, 1.752 -> 1.681 (G).
+- Meltwater inflow (test only, not operational): degree-day snow model in elevation bands up to 600 m above the lake,
+  linear reservoir (5 d), mean inflow from the residence time (Lioson 0.030 m3/s; Chavonnes 0.025 m3/s assumed), inflow
+  temperature melt 1 °C / rain-fed water <= 6 °C, plunging inflow (InflowMode 2). Recalibrated with D (F):
+
+| Lake | G (no meltwater) overall / surface / bottom | F (meltwater) | ice-off G -> F (mean day) |
+|------|------|------|------|
+| Lioson | 1.937 / 1.78 / 0.47 | 1.762 / 1.92 / 0.58 | 148 -> 144 |
+| Chavonnes | 1.681 / 1.63 / 0.35 | 1.565 / 1.72 / 0.35 | 141 -> 136 |
+
+  The meltwater improves the intermediate depths, the surface gets slightly worse; the inflow under the ice melts it
+  4-5 d earlier. Without meltwater (warm inflow up to 15 °C) the effect is negligible, i.e. the inflow temperature
+  matters most.
+- Old ice model for comparison: Lioson 1.763 and Chavonnes 1.736, but with `snow_temp` 9-10 °C as snow melt threshold
+  (P11); with `snow_temp` <= 3 °C the old model gives about 2.65 / 2.40.
+
+Conclusion: with all corrections the alpine lakes still have p_lw (0.8), p_windf (1.5) and snow_temp (3) at the bounds
+and a warm surface bias in June after the ice-off (Lioson +3 °C). Missing meltwater and too little precipitation explain
+part of the error; the rest is most likely the timing of the ice-off and the spring warming. These lakes should not
+drive the choice of parameters for the other lakes as long as inflows (catchment model) are missing.
