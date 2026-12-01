@@ -516,7 +516,11 @@ contains
          end do
          call surface_flux(T0, g, dg)
          state%ice_melt_flux = 0.0_RK
-         state%ice_cond_flux = (T_f - T0)/R
+         ! Conducted heat = heat lost at the surface: at the solution (T_f - T0)/R = -Q_0(T0). -Q_0 is used because
+         ! (T_f - T0)/R amplifies the remaining error of T0 by 1/R: for ice of ~1e-14 m (top cell cooled to just below
+         ! the freezing point, or a rounding residue after melting) this gave ~1e10 W/m2 and hundreds of metres of ice
+         ! in one time step (Schliersee, 01.12.2026)
+         state%ice_cond_flux = max(-g, 0.0_RK)
       end if
       state%ice_temp = T0
 
