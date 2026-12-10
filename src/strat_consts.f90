@@ -72,6 +72,25 @@
      real(RK), parameter     :: ice_albedo = 0.25_RK ! Albedo black ice
      real(RK), parameter     :: snowice_albedo = 0.35_RK ! Albedo white ice
      real(RK), parameter     :: snow_albedo = 0.7_RK ! Albedo snow
+     ! Albedo by surface temperature and ice thickness (IceAlbedoModel = 1), as in GLM (Hipsey et al. 2019) after Vavrus et al.
+     ! (1996): cold (<= -5 degC) and melting (0 degC) values, linear in between; thin ice darker
+     real(RK), parameter     :: glm_ice_albedo_cold = 0.60_RK ! Thick ice at <= -5 degC
+     real(RK), parameter     :: glm_ice_albedo_melt = 0.44_RK ! Thick ice at 0 degC
+     real(RK), parameter     :: glm_snow_albedo_cold = 0.70_RK ! Snow at <= -5 degC
+     real(RK), parameter     :: glm_snow_albedo_melt = 0.50_RK ! Snow at 0 degC
+     real(RK), parameter     :: glm_thick_ice = 0.55_RK ! Ice thicker than this uses the temperature dependence [m]
+     real(RK), parameter     :: glm_min_ice_h = 0.05_RK ! Minimum ice thickness in the thin-ice albedo [m]
+     real(RK), parameter     :: glm_thin_snow = 0.1_RK ! Snow thinner than this is blended with the ice albedo [m]
+     ! Albedo by ice thickness (Pirazzini et al. 2006, as in Yang et al. 2012) and surface temperature (FLake, Mironov and
+     ! Ritter 2004, Mironov et al. 2010; CLM lake model, Subin et al. 2012) (IceAlbedoModel = 2):
+     ! cold ice min(0.55, 0.85 h**1.5 + 0.15), relaxed towards the melting-ice albedo as
+     ! albedo = a_melt + (a_cold - a_melt)*(1 - exp(-c*(T_f - T)/T_f)), T in K; snow 0.75, blended with the ice below 0.1 m
+     real(RK), parameter     :: pir_ice_albedo_max = 0.55_RK ! Albedo of thick cold ice
+     real(RK), parameter     :: pir_snow_albedo = 0.75_RK ! Albedo of snow thicker than pir_thin_snow
+     real(RK), parameter     :: pir_thin_snow = 0.1_RK ! Snow thinner than this is blended with the ice albedo [m]
+     real(RK), parameter     :: flake_albedo_blueice = 0.10_RK ! albedo_blueice_ref (melting ice)
+     real(RK), parameter     :: flake_c_albice = 95.6_RK ! c_albice_MR
+     real(RK), parameter     :: flake_T_f = 273.15_RK ! Freezing point in the formula [K]
 
     ! *** Parameters for k-eps model ***
      real(RK), parameter     :: ce1 = 1.44_RK

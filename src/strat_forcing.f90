@@ -181,7 +181,11 @@ contains
       real(RK) :: T_surf, F_glob, Vap_atm, Cloud
       real(RK) :: H_A, H_K, H_V, H_W, emiss_A
       real(RK) :: Lw_in, trans, U_ice
+      real(RK) :: a_black, a_white, a_snow
       associate (cfg=>self%cfg, param=>self%param)
+
+      ! Albedo of black ice, white ice and snow (IceAlbedoModel)
+      call cover_albedos(cfg%ice_albedo_model, state, a_black, a_white, a_snow)
 
       if((state%snow_h + state%white_ice_h + state%black_ice_h) > 0) then ! Ice cover
          T_surf = param%Freez_Temp
@@ -228,11 +232,11 @@ contains
             A_cur(4) = max(A_cur(4),0.0_RK)  ! To avoid negative values because of numerical problems
 
             if (state%black_ice_h > 0 .and. state%white_ice_h == 0 .and. state%snow_h == 0) then ! Ice
-               F_glob = A_cur(4)*(1 - ice_albedo) * param%p_sw_ice
+               F_glob = A_cur(4)*(1 - a_black) * param%p_sw_ice
             else if (state%white_ice_h > 0 .and. state%snow_h == 0) then ! Snowice
-               F_glob = A_cur(4)*(1 - snowice_albedo) * param%p_sw_ice
+               F_glob = A_cur(4)*(1 - a_white) * param%p_sw_ice
             else if (state%snow_h > 0) then ! Snow
-               F_glob = A_cur(4)*(1 - snow_albedo) * param%p_sw_ice
+               F_glob = A_cur(4)*(1 - a_snow) * param%p_sw_ice
             else ! Water
                F_glob = A_cur(4)*(1 - state%albedo_water) * param%p_sw_water
             end if
@@ -255,11 +259,11 @@ contains
             A_cur(4) = max(A_cur(4),0.0_RK)  ! To avoid negative values because of numerical problems
 
             if (state%black_ice_h > 0 .and. state%white_ice_h == 0 .and. state%snow_h == 0) then ! Ice
-               F_glob = A_cur(4)*(1 - ice_albedo) * param%p_sw_ice
+               F_glob = A_cur(4)*(1 - a_black) * param%p_sw_ice
             else if (state%white_ice_h > 0 .and. state%snow_h == 0) then ! Snowice
-               F_glob = A_cur(4)*(1 - snowice_albedo) * param%p_sw_ice
+               F_glob = A_cur(4)*(1 - a_white) * param%p_sw_ice
             else if (state%snow_h > 0) then ! Snow
-               F_glob = A_cur(4)*(1 - snow_albedo) * param%p_sw_ice
+               F_glob = A_cur(4)*(1 - a_snow) * param%p_sw_ice
             else ! Water
                F_glob = A_cur(4)*(1 - state%albedo_water) * param%p_sw_water
             end if
@@ -301,11 +305,11 @@ contains
             A_cur(4) = max(A_cur(4),0.0_RK)  ! To avoid negative values because of numerical problems
 
             if (state%black_ice_h > 0 .and. state%white_ice_h == 0 .and. state%snow_h == 0) then ! Ice
-               F_glob = A_cur(4)*(1 - ice_albedo) * param%p_sw_ice
+               F_glob = A_cur(4)*(1 - a_black) * param%p_sw_ice
             else if (state%white_ice_h > 0 .and. state%snow_h == 0) then ! Snowice
-               F_glob = A_cur(4)*(1 - snowice_albedo) * param%p_sw_ice
+               F_glob = A_cur(4)*(1 - a_white) * param%p_sw_ice
             else if (state%snow_h > 0) then ! Snow
-               F_glob = A_cur(4)*(1 - snow_albedo) * param%p_sw_ice
+               F_glob = A_cur(4)*(1 - a_snow) * param%p_sw_ice
             else ! Water
                F_glob = A_cur(4)*(1 - state%albedo_water) * param%p_sw_water
             end if
@@ -687,6 +691,49 @@ contains
          state%albedo_water = albedo_start + (state%current_day - 15) * (albedo_end - albedo_start)/30
       end if
 
+   end subroutine
+
+   ! Albedo of black ice, white ice and snow on the ice (IceAlbedoModel):
+   ! 0: constants (ice_albedo, snowice_albedo, snow_albedo).
+   ! 1: GLM (Hipsey et al. 2019) after Vavrus et al. (1996): albedo by the surface temperature of the cover, linear between
+   !    the cold (<= -5 degC) and the melting value; ice thinner than glm_thick_ice darker, albedo_water + 0.44*(h - h_min)**0.28
+   !    without temperature dependence; snow thinner than glm_thin_snow blended linearly with the ice albedo.
+   ! 2: cold-ice albedo by thickness, min(0.55, 0.85 h**1.5 + 0.15) (Pirazzini et al. 2006, Yang et al. 2012), relaxed
+   !    towards 0.10 as the surface temperature approaches the freezing point (FLake, CLM lake model); snow 0.75, snow thinner
+   !    than pir_thin_snow blended linearly with the ice albedo.
+   ! In models 1 and 2 black and white ice have the same albedo.
+   subroutine cover_albedos(model, state, a_black, a_white, a_snow)
+      implicit none
+      integer, intent(in) :: model
+      class(ModelState), intent(in) :: state
+      real(RK), intent(out) :: a_black, a_white, a_snow
+      real(RK) :: h_ice, T_ice, a_ice, f_cold
+
+      a_black = ice_albedo
+      a_white = snowice_albedo
+      a_snow = snow_albedo
+      h_ice = state%black_ice_h + state%white_ice_h
+      T_ice = min(state%ice_temp, 0.0_RK)
+      if (model == 1) then
+         if (h_ice > glm_thick_ice) then
+            a_ice = glm_ice_albedo_melt + (glm_ice_albedo_cold - glm_ice_albedo_melt)*min(-T_ice/5.0_RK, 1.0_RK)
+         else
+            a_ice = state%albedo_water + 0.44_RK*max(h_ice - glm_min_ice_h, 0.0_RK)**0.28_RK
+         end if
+         a_black = a_ice
+         a_white = a_ice
+         a_snow = glm_snow_albedo_melt + (glm_snow_albedo_cold - glm_snow_albedo_melt)*min(-T_ice/5.0_RK, 1.0_RK)
+         if (state%snow_h < glm_thin_snow) a_snow = a_snow - (glm_thin_snow - state%snow_h)/glm_thin_snow*(a_snow - a_ice)
+      else if (model == 2) then
+         ! Weight of the cold-ice albedo, 1 - exp(-c*(T_f - T)/T_f) (FLake, CLM lake model)
+         f_cold = 1.0_RK - exp(-flake_c_albice*(-T_ice)/flake_T_f)
+         a_ice = min(pir_ice_albedo_max, 0.85_RK*h_ice**1.5_RK + 0.15_RK)
+         a_ice = flake_albedo_blueice + (a_ice - flake_albedo_blueice)*f_cold
+         a_black = a_ice
+         a_white = a_ice
+         a_snow = pir_snow_albedo
+         if (state%snow_h < pir_thin_snow) a_snow = a_ice + state%snow_h/pir_thin_snow*(pir_snow_albedo - a_ice)
+      end if
    end subroutine
 
 end module strat_forcing

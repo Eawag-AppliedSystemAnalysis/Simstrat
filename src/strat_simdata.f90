@@ -127,6 +127,7 @@ module strat_simdata
       logical :: bottom_friction
       integer :: ice_model
       integer :: snow_model
+      integer :: ice_albedo_model = 0 ! Albedo of the snow/ice cover: 0 constant, 1 GLM (Vavrus et al. 1996), 2 Pirazzini et al. (2006) + FLake (strat_forcing)
       integer :: sediment_heat = 0 ! 1: heat exchange with the sediment (heat storage, absorbed light, geothermal flux; strat_sediment)
    end type
 

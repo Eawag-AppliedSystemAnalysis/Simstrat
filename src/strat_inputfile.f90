@@ -695,6 +695,14 @@ contains
          if (.not. found) model_cfg%sediment_heat = 0
          if (model_cfg%sediment_heat /= 0 .and. model_cfg%sediment_heat /= 1) call error('ModelConfig.SedimentHeat must be 0 or 1.')
 
+         ! Albedo of the snow/ice cover (optional): 0 = constant (default),
+         ! 1 = snow and ice albedo by surface temperature and ice thickness (GLM, Vavrus et al. 1996),
+         ! 2 = ice albedo by thickness (Pirazzini et al. 2006) and surface temperature (FLake), snow 0.75
+         call par_file%get("ModelConfig.IceAlbedoModel", model_cfg%ice_albedo_model, found)
+         if (.not. found) model_cfg%ice_albedo_model = 0
+         if (model_cfg%ice_albedo_model < 0 .or. model_cfg%ice_albedo_model > 2) &
+            call error('ModelConfig.IceAlbedoModel must be 0, 1 or 2.')
+
          ! AED2 configuration (or another biogeochemical model if implemented)
          if (model_cfg%couple_aed2) then
             call par_file%get("AED2Config.AED2ConfigFile", aed2_cfg%aed2_config_file,found); call check_field(found, 'AED2Config.AED2ConfigFile', ParName)
