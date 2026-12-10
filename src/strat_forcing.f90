@@ -179,10 +179,13 @@ contains
       real(RK) :: A_cur(8) ! 8 is the maximum number of columns in the forcing file
       real(RK) :: fu, Vap_wat, heat0, emissivity, dTv
       real(RK) :: T_surf, F_glob, Vap_atm, Cloud
-      real(RK) :: H_A, H_K, H_V, H_W, H_tot, emiss_A
-      real(RK) :: F_snow, F_snowice, F_ice
-      real(RK) :: qa, q0, sh_c
+      real(RK) :: H_A, H_K, H_V, H_W, emiss_A
+      real(RK) :: Lw_in, trans, U_ice
+      real(RK) :: a_black, a_white, a_snow
       associate (cfg=>self%cfg, param=>self%param)
+
+      ! Albedo of black ice, white ice and snow (IceAlbedoModel)
+      call cover_albedos(cfg%ice_albedo_model, state, a_black, a_white, a_snow)
 
       if((state%snow_h + state%white_ice_h + state%black_ice_h) > 0) then ! Ice cover
          T_surf = param%Freez_Temp
@@ -229,11 +232,11 @@ contains
             A_cur(4) = max(A_cur(4),0.0_RK)  ! To avoid negative values because of numerical problems
 
             if (state%black_ice_h > 0 .and. state%white_ice_h == 0 .and. state%snow_h == 0) then ! Ice
-               F_glob = A_cur(4)*(1 - ice_albedo) * param%p_sw_ice
+               F_glob = A_cur(4)*(1 - a_black) * param%p_sw_ice
             else if (state%white_ice_h > 0 .and. state%snow_h == 0) then ! Snowice
-               F_glob = A_cur(4)*(1 - snowice_albedo) * param%p_sw_ice
+               F_glob = A_cur(4)*(1 - a_white) * param%p_sw_ice
             else if (state%snow_h > 0) then ! Snow
-               F_glob = A_cur(4)*(1 - snow_albedo) * param%p_sw_ice
+               F_glob = A_cur(4)*(1 - a_snow) * param%p_sw_ice
             else ! Water
                F_glob = A_cur(4)*(1 - state%albedo_water) * param%p_sw_water
             end if
@@ -256,11 +259,11 @@ contains
             A_cur(4) = max(A_cur(4),0.0_RK)  ! To avoid negative values because of numerical problems
 
             if (state%black_ice_h > 0 .and. state%white_ice_h == 0 .and. state%snow_h == 0) then ! Ice
-               F_glob = A_cur(4)*(1 - ice_albedo) * param%p_sw_ice
+               F_glob = A_cur(4)*(1 - a_black) * param%p_sw_ice
             else if (state%white_ice_h > 0 .and. state%snow_h == 0) then ! Snowice
-               F_glob = A_cur(4)*(1 - snowice_albedo) * param%p_sw_ice
+               F_glob = A_cur(4)*(1 - a_white) * param%p_sw_ice
             else if (state%snow_h > 0) then ! Snow
-               F_glob = A_cur(4)*(1 - snow_albedo) * param%p_sw_ice
+               F_glob = A_cur(4)*(1 - a_snow) * param%p_sw_ice
             else ! Water
                F_glob = A_cur(4)*(1 - state%albedo_water) * param%p_sw_water
             end if
@@ -302,17 +305,18 @@ contains
             A_cur(4) = max(A_cur(4),0.0_RK)  ! To avoid negative values because of numerical problems
 
             if (state%black_ice_h > 0 .and. state%white_ice_h == 0 .and. state%snow_h == 0) then ! Ice
-               F_glob = A_cur(4)*(1 - ice_albedo) * param%p_sw_ice
+               F_glob = A_cur(4)*(1 - a_black) * param%p_sw_ice
             else if (state%white_ice_h > 0 .and. state%snow_h == 0) then ! Snowice
-               F_glob = A_cur(4)*(1 - snowice_albedo) * param%p_sw_ice
+               F_glob = A_cur(4)*(1 - a_white) * param%p_sw_ice
             else if (state%snow_h > 0) then ! Snow
-               F_glob = A_cur(4)*(1 - snow_albedo) * param%p_sw_ice
+               F_glob = A_cur(4)*(1 - a_snow) * param%p_sw_ice
             else ! Water
                F_glob = A_cur(4)*(1 - state%albedo_water) * param%p_sw_water
             end if
 
             Vap_atm = A_cur(5)
-            H_A = (1 - r_a)*A_cur(6) ! FB 2023: add reflection of longwave radiation
+            Lw_in = A_cur(6) ! Measured incoming longwave radiation
+            H_A = (1 - r_a)*Lw_in ! FB 2023: add reflection of longwave radiation
             if (cfg%use_filtered_wind) state%Wf = A_cur(7) ! AG 2014
             if (cfg%snow_model == 1 .and. cfg%use_filtered_wind) then
                state%precip = max(A_cur(8),0.0_RK)
@@ -371,92 +375,56 @@ contains
                state%rad0 = F_glob * (1 - param%beta_sol)
                state%rad0_nir = F_glob * param%beta_sol
 
-               state%heat_snow = 0 ! Heat snow
-               state%heat_snowice = 0 ! Heat snowice
-               state%heat_ice = 0 ! Heat ice
+               state%ice_melt_flux = 0
+               state%ice_cond_flux = 0
+               state%ice_sw_abs = 0
 
             else if (state%black_ice_h > 0 .or. state%white_ice_h > 0) then ! Ice Cover
-               ! Light penetration in snow, ice and snowice as well as wind blocking added 2018 by Love Raaman
+               ! Snow/ice cover (ice module of Love Raaman Vinnå 2018, revised 2026): heat fluxes at the surface of the cover
+               ! following Leppäranta (2009, 2014), surface temperature T0 from the surface energy balance with the heat
+               ! conducted through ice and snow (quasi-steady linear temperature profile, Leppäranta 2014, Eq. 6.3-6.6):
+               !   Q_0(T0) + (T_f - T0)/R = 0,  R = h_ice/k_ice + h_snowice/k_ice + h_snow/k_snow
+               ! If T0 would exceed the melting point, T0 = T_f and Q_0(T_f) melts the cover from above (ice_melt_flux).
+               ! The conducted heat (T_f - T0)/R freezes water at the ice bottom (ice_cond_flux, used in strat_ice).
+               ! Matti Leppäranta (2009), Modelling the Formation and Decay of Lake Ice, DOI: 10.1007/978-90-481-2945-4_5,
+               ! In G. George (Ed.), The Impact of Climate Change on European Lakes (pp. 63–83), Springer.
+               ! Leppäranta, M. (2014). Freezing of lakes and the evolution of their ice cover. Springer. ISBN 978-3-642-29080-0
 
-               if (state%T_atm >= param%Freez_Temp) then! Melting occures when air temp above freezing point,
-                  ! then activate surface heat fluxes following
-                  ! Matti Leppäranta (2009), Modelling the Formation and Decay of Lake Ice DOI: 10.1007/978-90-481-2945-4_5 In book: The Impact of Climate Change on European Lakes
-                  ! In G. George (Ed.), The Impact of Climate Change on European Lakes (pp. 63–83).
-                  ! Dordrecht: Springer Netherlands. https://doi.org/10.1007/978-90-481-2945-4_5
-                  ! and with corrections in
-                  ! Leppäranta, M. (2014). Freezing of lakes and the evolution of their ice cover.
-                  ! New York: Springer. ISBN 978-3-642-29080-0
-                  if (state%snow_h == 0) then ! Ice Cover (ice and snowice)
-                     emissivity = emiss_ice
-                  else ! Snow Cover
-                     ! Varies from 0.8 to 0.9 depending on snow density
-                     emissivity = 5.0e-4_RK * state%snow_dens + 6.75e-1_RK
-                  end if
-                  ! obs fitting factors param%p_lw and param%p_windf not applied to ice covered lake
-                  if (cfg%forcing_mode /= 5) then
-                     H_A = (Ha_a + Ha_b * (Vap_atm**(1.0_RK/2.0_RK))) * (1 + Ha_c * Cloud**2) * sig * (state%T_atm + 273.15_RK)**4
-                  end if
-                  H_W = -emissivity * sig * (T_surf + 273.15_RK)**4
-                  H_K = rho_air * cp_air * Hk_CH * (state%T_atm - T_surf) * state%uv10
-                  sh_c = 0.622/param%p_air! Converter from absolut vapour pressure to specific humidity (Lepparanta 2015)
-                  qa  = sh_c * Vap_atm! Specific humidity air
-                  q0  = sh_c * 6.11! Specific humidity for saturation levels (6.11 mbar) at surface (ice) at 0°C (Lepparanta 2015)
-                  H_V = rho_air * (l_h + l_e) * Hv_CE * (qa - q0) * state%uv10 ! Through sublimation (solid to gas)
-               else ! If no melting only considering penetraiting solar radiation since ice formation is parameterised towards temperature
-                  H_A = 0
-                  H_W = 0
-                  H_K = 0
-                  H_V = 0
+               ! Shortwave radiation: the PAR part (fraction 1 - beta_sol) is attenuated in snow, snow ice and ice (Leppäranta
+               ! 2014, Eq. 6.12) and the transmitted part enters the water; the UV and NIR part (fraction beta_sol) and the PAR
+               ! absorbed in the cover are absorbed by the cover (surface energy balance).
+               trans = exp(-lambda_snow*state%snow_h - lambda_snowice*state%white_ice_h - lambda_ice*state%black_ice_h)
+               state%rad0 = F_glob*(1 - param%beta_sol)*trans
+               state%rad0_nir = 0.0_RK
+               state%ice_sw_abs = F_glob - state%rad0
+
+               ! Incoming longwave radiation as for open water (same atmosphere: Dilley and O'Brien 1998 with the cloud
+               ! correction of Crawford and Duchon 1999, or measured in forcing mode 5, with the fitting factor p_lw),
+               ! absorbed with the emissivity of the surface
+               if (state%snow_h > 0) then
+                  emissivity = emiss_snow
+               else
+                  emissivity = emiss_ice
                end if
-
-               H_tot = H_A + H_W + H_K + H_V
-               if (H_tot < 0) then
-                  H_tot = 0
+               if (cfg%forcing_mode /= 5) then
+                  H_A = 59.38_RK + 113.7_RK*((state%T_atm + 273.15_RK)/273.16_RK)**6 + 96.96_RK*sqrt(465*Vap_atm/(state%T_atm + 273.15_RK)*0.04_RK)
+                  emiss_A = (1 - Cloud)*H_A/sig/(state%T_atm + 273.15_RK)**4 + Cloud
+                  Lw_in = emiss_A*sig*(state%T_atm + 273.15_RK)**4
                end if
+               Lw_in = emissivity*Lw_in*param%p_lw
 
-               ! No heat flux at the water surface under ice; LRV added lambda_snow_ice
-               ! Shortwave radiation transmitted through snow, snowice and ice (Leppäranta, M. (2014), Eq. 6.12; works also when x_h = 0),
-               ! split into the PAR part and the UV and NIR part (absorbed in strat_temp)
+               ! Turbulent heat fluxes at the ice surface with the measured wind (without f_wind): f_wind calibrates the wind
+               ! stress and mixing in the lake (often 0.1-0.3 in small lakes) and must not suppress the heat exchange of the
+               ! ice with the air (over open water, free convection keeps the winter fluxes nearly independent of f_wind)
+               if (param%f_wind > 0) then
+                  U_ice = state%uv10/param%f_wind
+               else
+                  U_ice = state%uv10
+               end if
+               call ice_surface_balance(state, param%freez_temp, param%p_air, Lw_in, emissivity, Vap_atm, U_ice, H_A, H_W, H_K, H_V)
+
+               ! No heat flux at the water surface under ice (exchange at the ice bottom in strat_ice)
                state%heat = 0.0_RK
-               state%rad0 = F_glob * exp(-lambda_snow*state%snow_h - lambda_snowice*state%white_ice_h - lambda_ice*state%black_ice_h) * (1 - param%beta_sol)
-               state%rad0_nir = F_glob * exp(-lambda_snow*state%snow_h - lambda_snowice*state%white_ice_h - lambda_ice*state%black_ice_h) * param%beta_sol
-
-               ! Heat flux into snow, ice or snowice layer.
-               ! Light absorption each layer
-               ! Leppäranta, M. (2014), Eq. 6.12
-               F_snow    = F_glob * (1 - exp(-lambda_snow*state%snow_h))
-               F_snowice = F_glob * (exp(-lambda_snow*state%snow_h) - exp(-lambda_snow*state%snow_h - lambda_snowice*state%white_ice_h))
-               F_ice     = F_glob * (exp(-lambda_snow*state%snow_h - lambda_snowice*state%white_ice_h) - exp(-lambda_snow*state%snow_h - lambda_snowice*state%white_ice_h - lambda_ice*state%black_ice_h))
-               if (F_snow < 0 .or. F_snowice < 0 .or. F_ice < 0 .or. state%heat < 0 .or. state%rad0 < 0) then
-                  call error('Negative heat flux not allowed for melting.')
-               end if
-
-               !Light + other heat fluxes into top layer
-               if (state%snow_h > 0 .and. state%white_ice_h > 0 .and. state%black_ice_h > 0) then ! snow, snowice and ice
-                  state%heat_snow = H_tot + F_snow
-                  state%heat_snowice = F_snowice
-                  state%heat_ice = F_ice
-               else if (state%snow_h > 0 .and. state%white_ice_h > 0 .and. state%black_ice_h == 0) then! snow and snowice
-                  state%heat_snow = H_tot + F_snow
-                  state%heat_snowice = F_snowice
-                  state%heat_ice = 0
-               else if (state%snow_h > 0 .and. state%white_ice_h == 0 .and. state%black_ice_h > 0) then! snow and ice
-                  state%heat_snow = H_tot + F_snow
-                  state%heat_snowice = 0
-                  state%heat_ice = F_ice
-               else if (state%snow_h == 0 .and. state%white_ice_h > 0 .and. state%black_ice_h > 0) then! snowice and ice
-                  state%heat_snow = 0
-                  state%heat_snowice = H_tot + F_snowice
-                  state%heat_ice = F_ice
-               else if (state%snow_h == 0 .and. state%white_ice_h == 0 .and. state%black_ice_h > 0) then! ice
-                  state%heat_snow = 0
-                  state%heat_snowice = 0
-                  state%heat_ice = H_tot + F_ice
-               else if (state%snow_h == 0 .and. state%white_ice_h > 0 .and. state%black_ice_h == 0) then! snowice
-                  state%heat_snow = 0
-                  state%heat_snowice = H_tot + F_snowice
-                  state%heat_ice = 0
-               end if
 
                ! Suppress wind turbulence with wind lid (heat flux affected by wind still active on snow and ice)
                state%u10 = 0
@@ -472,9 +440,9 @@ contains
             state%heat = heat0
             state%rad0 = F_glob * (1 - param%beta_sol) ! PAR part
             state%rad0_nir = F_glob * param%beta_sol ! UV and NIR part
-            state%heat_snow = 0 ! Heat snow
-            state%heat_snowice = 0 ! Heat snowice
-            state%heat_ice = 0 ! Heat ice
+            state%ice_melt_flux = 0
+            state%ice_cond_flux = 0
+            state%ice_sw_abs = 0
          end if
          if (cfg%ice_model == 0) then
             if (state%T(self%grid%ubnd_vol) < 0 .and. state%heat < 0) then
@@ -506,6 +474,76 @@ contains
       state%ty = state%C10*rho_air/rho_0*state%uv10*state%v10
       return
       end associate
+   end subroutine
+
+   ! Surface energy balance of the snow/ice cover (Leppäranta 2014, Ch. 6): surface temperature T0 (state%ice_temp), heat
+   ! conducted through the cover (state%ice_cond_flux) and energy for melting at the surface (state%ice_melt_flux)
+   subroutine ice_surface_balance(state, T_f, p_air, Lw_in, emissivity, Vap_atm, U, H_A, H_W, H_K, H_V)
+      implicit none
+      class(ModelState) :: state
+      real(RK), intent(in) :: T_f, p_air, Lw_in, emissivity, Vap_atm, U ! U: wind speed at 10 m for the heat fluxes [m/s]
+      real(RK), intent(out) :: H_A, H_W, H_K, H_V
+      real(RK) :: R, T0, T_lo, T_hi, g, dg, c_k, c_v, e_s, k_snow
+      integer :: i
+
+      ! Thermal resistance of the cover [m2 K/W]; snow conductivity from the snow density (Yen 1981)
+      k_snow = k_ice*(state%snow_dens/rho_0)**k_snow_exp
+      R = (state%black_ice_h + state%white_ice_h)/k_ice + state%snow_h/k_snow
+
+      ! Bulk transfer of sensible and latent heat (Leppäranta 2009), latent heat of sublimation, specific humidity 0.622*e/p_air
+      c_k = rho_air*cp_air*Hk_CH*U
+      c_v = rho_air*l_s*Hv_CE*U*0.622_RK/p_air
+
+      ! Net heat flux into the surface at the melting point: if >= 0, the surface melts
+      call surface_flux(T_f, g, dg)
+      if (g >= 0) then
+         T0 = T_f
+         state%ice_melt_flux = g
+         state%ice_cond_flux = 0.0_RK
+      else
+         ! g(T0) = Q_0(T0) + (T_f - T0)/R is strictly decreasing: safeguarded Newton iteration in [T_lo, T_f]
+         T_lo = -100.0_RK
+         T_hi = T_f
+         T0 = min(state%ice_temp, T_f)
+         do i = 1, 50
+            call surface_flux(T0, g, dg)
+            g = g + (T_f - T0)/R
+            dg = dg - 1/R
+            if (g > 0) then
+               T_lo = T0
+            else
+               T_hi = T0
+            end if
+            T0 = T0 - g/dg
+            if (T0 <= T_lo .or. T0 >= T_hi) T0 = 0.5_RK*(T_lo + T_hi)
+            if (abs(g/dg) < 1e-5_RK .or. T_hi - T_lo < 1e-5_RK) exit
+         end do
+         call surface_flux(T0, g, dg)
+         state%ice_melt_flux = 0.0_RK
+         ! Conducted heat = heat lost at the surface: at the solution (T_f - T0)/R = -Q_0(T0). -Q_0 is used because
+         ! (T_f - T0)/R amplifies the remaining error of T0 by 1/R: for ice of ~1e-14 m (top cell cooled to just below
+         ! the freezing point, or a rounding residue after melting) this gave ~1e10 W/m2 and hundreds of metres of ice
+         ! in one time step (Schliersee, 01.12.2026)
+         state%ice_cond_flux = max(-g, 0.0_RK)
+      end if
+      state%ice_temp = T0
+
+   contains
+
+      ! Net heat flux from the atmosphere into the surface at the surface temperature T [W m-2] and its derivative
+      subroutine surface_flux(T, Q, dQ)
+         real(RK), intent(in) :: T
+         real(RK), intent(out) :: Q, dQ
+         ! Saturation vapour pressure over ice [hPa] (Magnus formula, Alduchov and Eskridge 1996)
+         e_s = 6.1115_RK*exp(22.452_RK*T/(272.55_RK + T))
+         H_A = Lw_in
+         H_W = -emissivity*sig*(T + 273.15_RK)**4
+         H_K = c_k*(state%T_atm - T)
+         H_V = c_v*(Vap_atm - e_s)
+         Q = state%ice_sw_abs + H_A + H_W + H_K + H_V
+         dQ = -4*emissivity*sig*(T + 273.15_RK)**3 - c_k - c_v*e_s*22.452_RK*272.55_RK/(272.55_RK + T)**2
+      end subroutine
+
    end subroutine
 
    ! Coriolis forces
@@ -653,6 +691,49 @@ contains
          state%albedo_water = albedo_start + (state%current_day - 15) * (albedo_end - albedo_start)/30
       end if
 
+   end subroutine
+
+   ! Albedo of black ice, white ice and snow on the ice (IceAlbedoModel):
+   ! 0: constants (ice_albedo, snowice_albedo, snow_albedo).
+   ! 1: GLM (Hipsey et al. 2019) after Vavrus et al. (1996): albedo by the surface temperature of the cover, linear between
+   !    the cold (<= -5 degC) and the melting value; ice thinner than glm_thick_ice darker, albedo_water + 0.44*(h - h_min)**0.28
+   !    without temperature dependence; snow thinner than glm_thin_snow blended linearly with the ice albedo.
+   ! 2: cold-ice albedo by thickness, min(0.55, 0.85 h**1.5 + 0.15) (Pirazzini et al. 2006, Yang et al. 2012), relaxed
+   !    towards 0.10 as the surface temperature approaches the freezing point (FLake, CLM lake model); snow 0.75, snow thinner
+   !    than pir_thin_snow blended linearly with the ice albedo.
+   ! In models 1 and 2 black and white ice have the same albedo.
+   subroutine cover_albedos(model, state, a_black, a_white, a_snow)
+      implicit none
+      integer, intent(in) :: model
+      class(ModelState), intent(in) :: state
+      real(RK), intent(out) :: a_black, a_white, a_snow
+      real(RK) :: h_ice, T_ice, a_ice, f_cold
+
+      a_black = ice_albedo
+      a_white = snowice_albedo
+      a_snow = snow_albedo
+      h_ice = state%black_ice_h + state%white_ice_h
+      T_ice = min(state%ice_temp, 0.0_RK)
+      if (model == 1) then
+         if (h_ice > glm_thick_ice) then
+            a_ice = glm_ice_albedo_melt + (glm_ice_albedo_cold - glm_ice_albedo_melt)*min(-T_ice/5.0_RK, 1.0_RK)
+         else
+            a_ice = state%albedo_water + 0.44_RK*max(h_ice - glm_min_ice_h, 0.0_RK)**0.28_RK
+         end if
+         a_black = a_ice
+         a_white = a_ice
+         a_snow = glm_snow_albedo_melt + (glm_snow_albedo_cold - glm_snow_albedo_melt)*min(-T_ice/5.0_RK, 1.0_RK)
+         if (state%snow_h < glm_thin_snow) a_snow = a_snow - (glm_thin_snow - state%snow_h)/glm_thin_snow*(a_snow - a_ice)
+      else if (model == 2) then
+         ! Weight of the cold-ice albedo, 1 - exp(-c*(T_f - T)/T_f) (FLake, CLM lake model)
+         f_cold = 1.0_RK - exp(-flake_c_albice*(-T_ice)/flake_T_f)
+         a_ice = min(pir_ice_albedo_max, 0.85_RK*h_ice**1.5_RK + 0.15_RK)
+         a_ice = flake_albedo_blueice + (a_ice - flake_albedo_blueice)*f_cold
+         a_black = a_ice
+         a_white = a_ice
+         a_snow = pir_snow_albedo
+         if (state%snow_h < pir_thin_snow) a_snow = a_ice + state%snow_h/pir_thin_snow*(pir_snow_albedo - a_ice)
+      end if
    end subroutine
 
 end module strat_forcing
