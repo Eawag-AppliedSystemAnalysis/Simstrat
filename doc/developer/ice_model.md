@@ -29,9 +29,11 @@ balance. Input files, parameters and the snapshot format are unchanged.
 
 Remaining simplifications (not changed, part of the approach):
 
-- Quasi-steady cover: no heat capacity of ice and snow (the "cold content" of 0.5 m of ice at -5 °C equals the melt of ~1 cm of ice).
+- Quasi-steady cover: no heat capacity of ice and snow (the "cold content" of 0.5 m of ice at -5 °C equals the melt of ~1 cm of ice;
+  tested 10.12.2026, ice-off < 1 d later, see Section 5.3).
 - The heat content of the top water cell is exchanged with the ice instantly (no under-ice boundary layer); the heat flux from the water is whatever the k-epsilon model delivers to the top cell.
-- Constant albedos (snow 0.7, snow ice 0.35, ice 0.25), no ageing of snow; constant attenuation coefficients.
+- Constant albedos by default (snow 0.7, snow ice 0.35, ice 0.25); optional albedo by thickness and surface temperature
+  (`IceAlbedoModel`, Section 2); no ageing of snow; constant attenuation coefficients.
 - Rain on snow/ice and snow falling into open water are not considered (no mass or latent heat), meltwater leaves the cover at 0 °C.
   (Tested 29.11.2026: removing the latent heat of snow falling into open water from the surface water changed the Joux ice-on by
   at most 1-3 days and did not produce the missed ice winters; RMSE 0.880 -> 0.895 after recalibration. Not included.)
@@ -44,6 +46,16 @@ Layers from top: snow (h_s, density rho_s), snow ice (white ice, h_w), ice (blac
 
 **Forcing (`strat_forcing`, `ice_surface_balance`)**, at the beginning of each time step, with ice:
 
+- Albedo (`cover_albedos`, `ModelConfig.IceAlbedoModel`, optional, default 0):
+  - 0: constant, black ice 0.25, white ice 0.35, snow 0.70.
+  - 1: GLM (Hipsey et al. 2019) after Vavrus et al. (1996): ice thicker than 0.55 m 0.60 at <= -5 °C to 0.44 at 0 °C
+    (linear in T0), thinner ice `albedo_water + 0.44 (h - 0.05)^0.28`; snow 0.70 to 0.50, snow thinner than 0.1 m blended
+    linearly with the ice albedo.
+  - 2: cold-ice albedo by thickness `min(0.55, 0.85 h^1.5 + 0.15)` (Pirazzini et al. 2006, as in Yang et al. 2012),
+    relaxed towards 0.10 as T0 approaches the freezing point, `a = 0.10 + (a_cold - 0.10)(1 - exp(-95.6 (T_f - T0)/273.15))`
+    (FLake, Mironov et al. 2010; CLM lake model, Subin et al. 2012); snow 0.75, blended below 0.1 m.
+  In 1 and 2 black and white ice have the same albedo; h is the total ice thickness, T0 the surface temperature of the
+  previous time step.
 - Shortwave: F = Q_sw (1 - albedo) p_sw_ice; transmitted to the water (PAR only):
   `rad0 = F (1 - beta_sol) exp(-lambda_s h_s - lambda_w h_w - lambda_b h_b)`, `rad0_nir = 0`;
   absorbed by the cover: `F - rad0`.
@@ -160,3 +172,50 @@ Conclusion: with all corrections the alpine lakes still have p_lw (0.8), p_windf
 and a warm surface bias in June after the ice-off (Lioson +3 °C). Missing meltwater and too little precipitation explain
 part of the error; the rest is most likely the timing of the ice-off and the spring warming. These lakes should not
 drive the choice of parameters for the other lakes as long as inflows (catchment model) are missing.
+
+## 5. Albedo schemes, p_sw_ice and heat capacity (07.-10.12.2026)
+
+### 5.1 Calibrations of 60 ice lakes
+
+60 lakes with regular ice cover, final calibration setup (CMA-ES + PEST; a_seiche, f_wind, p_lw, p_absorb with Secchi-based
+bounds; snow_temp fixed at 1 °C; sediment heat; topographic shading), each scheme calibrated separately, without and with
+p_sw_ice (bounds 0.5-1.1). Overall RMSE (°C), mean (median), and mean by altitude. Test numbering in brackets: 1 was a snow
+age albedo (Douville et al. 1995), 3 the thickness albedo of scheme 2 with an exponential decay while bare ice melts
+(Jakkila et al. 2009; the decay rate is not published), 5 the FLake albedo (0.60 cold, 0.10 melting).
+
+| Scheme | without p_sw_ice | with p_sw_ice | < 600 m (25) | 600-1000 m (19) | > 1000 m (16) |
+|---|---|---|---|---|---|
+| 0 constant | 1.504 (1.413) | 1.421 (1.258) | 1.603 / 1.554 | 1.227 / 1.199 | 1.678 / 1.475 |
+| 1 GLM (test 2) | 1.486 (1.382) | 1.396 (1.246) | 1.545 / 1.507 | 1.213 / 1.185 | 1.718 / 1.475 |
+| 2 Pirazzini + FLake (test 4) | 1.478 (1.325) | 1.396 (1.274) | 1.541 / 1.510 | 1.180 / 1.173 | 1.733 / 1.483 |
+| test 3 (melt decay) | 1.467 (1.294) | - | 1.537 | 1.180 | 1.698 |
+| test 5 (FLake) | 1.495 (1.413) | 1.404 (1.297) | 1.573 / 1.518 | 1.198 / 1.191 | 1.727 / 1.480 |
+
+(altitude columns: without / with p_sw_ice)
+
+- The schemes improve the lakes below 1000 m by ~0.06 °C; above 1000 m they are slightly worse than the constant albedo.
+- Scheme 2 is best in most lakes (without p_sw_ice 20 of 60, with p_sw_ice 25 of 60; better than scheme 0 with p_sw_ice in
+  46, worse in 5 lakes). Scheme 1 is close. Both are fully published; scheme 2 is the recommended choice.
+- Closest published relative of scheme 2: CICE (ccsm3 shortwave), thickness dependence up to ~0.5 m and an albedo decrease of
+  0.075 per K in the last degree below melting. The GLM albedo (scheme 1) was checked against glm_surface.c.
+- p_sw_ice lowers the mean RMSE by ~0.08 °C (alpine lakes > 1000 m by 0.20-0.25 °C). Calibrated values: median 1.10 below
+  600 m (16 of 25 lakes at the upper bound), 0.84 above 1000 m (8 of 16 below 0.8), correlation with altitude -0.6 (scheme 2).
+  p_sw_ice is a constant factor for the whole ice period, i.e. a lake-specific correction of the absorbed shortwave under
+  ice (uncertain albedo of snow and white ice, shading and radiation at low sun), like p_lw for the longwave; it does not
+  represent seasonal processes such as candling. Whether it is calibrated operationally is not decided yet.
+
+### 5.2 Other lake ice models (checked in the source code)
+
+- GLM: quasi-steady like this model (Patterson and Hamblin 1988), no heat capacity; albedo = scheme 1.
+- GOTM/STIM: Lebedev (empirical, degree days), MyLake (Stefan's law, melt whenever T_air >= T_f), Winton (2000, two ice
+  layers with heat capacity, snow without heat capacity, from sea ice).
+- HIGHTSI (Yang et al. 2012): heat conduction equation in snow and ice.
+
+### 5.3 Heat capacity of the cover (test, not included)
+
+Cold content of the layer reached by the daily temperature cycle (penetration depth `sqrt(kappa P/pi)`, P = 1 d: ~0.18 m in
+ice, snow first), linear profile from T0 to T_f; cooling taken from the conduction to the ice bottom, the melt flux first
+fills the cold content, the rest cools the water at ice-off (energy conserving). Forward runs with the final parameters
+(7 lakes, 400-1900 m): ice-off +0.0 to +0.6 d on average (max +6 d, Steinsee), maximum thickness unchanged. Reason: in the
+quasi-steady model the heat lost in a cold night grows ice at the bottom, which has to be melted again, so the energy is
+the same and only the timing within the day shifts. Winton's scheme would give the same order of magnitude. Not included.
