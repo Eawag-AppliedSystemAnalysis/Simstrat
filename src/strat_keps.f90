@@ -166,7 +166,7 @@ contains
             flux(ubnd_fce) = state%avh(ubnd_vol)*(state%cde*((state%ko(ubnd_fce - 1))**1.5_RK))/(kappa*(z0 + 0.5_RK*grid%h(ubnd_vol)))**2
 
             do i = 2, ubnd_fce - 1
-              flux(i) = state%num(i)/sig_e*(state%cde*((state%ko(i))**1.5_RK)/(kappa*(z0 + 0.25_RK*(grid%h(i - 1) + grid%h(i))))**2)
+              flux(i) = state%num(i)/sig_e*(state%cde*((state%ko(i))**1.5_RK)/(kappa*(K_s + 0.25_RK*(grid%h(i - 1) + grid%h(i))))**2)
             end do
 
             state%avh(1) = 0.0_RK
