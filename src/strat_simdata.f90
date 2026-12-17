@@ -129,6 +129,8 @@ module strat_simdata
       integer :: snow_model
       integer :: ice_albedo_model = 0 ! Albedo of the snow/ice cover: 0 constant, 1 GLM (Vavrus et al. 1996), 2 Pirazzini et al. (2006) + FLake (strat_forcing)
       integer :: sediment_heat = 0 ! 1: heat exchange with the sediment (heat storage, absorbed light, geothermal flux; strat_sediment)
+      integer :: cloud_input = 0 ! Meaning of the cloud column (forcing mode 3): 0 effective cloudiness 1 - solar index (Crawford and
+                                 ! Duchon 1999), 1 observed cloud cover (Unsworth and Monteith 1975); see atmospheric_emissivity
    end type
 
    ! AED2 configuration (read from file)

@@ -703,6 +703,13 @@ contains
          if (model_cfg%ice_albedo_model < 0 .or. model_cfg%ice_albedo_model > 2) &
             call error('ModelConfig.IceAlbedoModel must be 0, 1 or 2.')
 
+         ! Meaning of the cloud column in forcing mode 3 (optional): 0 = effective cloudiness 1 - solar index, i.e. 1 - measured /
+         ! clear-sky solar radiation (Crawford and Duchon 1999; default, as before), 1 = observed or modelled cloud cover
+         ! (Unsworth and Monteith 1975)
+         call par_file%get("ModelConfig.CloudInput", model_cfg%cloud_input, found)
+         if (.not. found) model_cfg%cloud_input = 0
+         if (model_cfg%cloud_input /= 0 .and. model_cfg%cloud_input /= 1) call error('ModelConfig.CloudInput must be 0 or 1.')
+
          ! AED2 configuration (or another biogeochemical model if implemented)
          if (model_cfg%couple_aed2) then
             call par_file%get("AED2Config.AED2ConfigFile", aed2_cfg%aed2_config_file,found); call check_field(found, 'AED2Config.AED2ConfigFile', ParName)

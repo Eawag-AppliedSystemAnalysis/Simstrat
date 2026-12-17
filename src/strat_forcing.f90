@@ -347,12 +347,11 @@ contains
                fu = fu*param%p_windf ! Provided fitting factor p_windf (~1)
 
 
-               ! Long-wave radiation according to Dilley and O'Brien (1998) with cloud correction of Crawford and Duchon (1999)
-               ! See Flerchinger et al. (2009) for an evaluation of different long-wave radiation algorithms
-               ! 465 instead of 4650 because Vap_atm is in [hPa]
+               ! Long-wave radiation: clear sky according to Dilley and O'Brien (1998) with a cloud correction depending on
+               ! ModelConfig.CloudInput (function atmospheric_emissivity). See Flerchinger et al. (2009) for an evaluation of
+               ! different long-wave radiation algorithms
                if (cfg%forcing_mode /= 5) then
-                  H_A = 59.38_RK + 113.7_RK*((state%T_atm + 273.15_RK)/273.16_RK)**6 + 96.96_RK*sqrt(465*Vap_atm/(state%T_atm + 273.15_RK)*0.04_RK)
-                  emiss_A = (1 - Cloud)*H_A/sig/(state%T_atm + 273.15_RK)**4 + Cloud
+                  emiss_A = atmospheric_emissivity(state%T_atm, Vap_atm, Cloud, cfg%cloud_input)
                   H_A = (1 - r_a)*emiss_A*sig*(state%T_atm + 273.15_RK)**4
                end if
 
@@ -399,7 +398,7 @@ contains
                state%ice_sw_abs = F_glob - state%rad0
 
                ! Incoming longwave radiation as for open water (same atmosphere: Dilley and O'Brien 1998 with the cloud
-               ! correction of Crawford and Duchon 1999, or measured in forcing mode 5, with the fitting factor p_lw),
+               ! correction of atmospheric_emissivity, or measured in forcing mode 5, with the fitting factor p_lw),
                ! absorbed with the emissivity of the surface
                if (state%snow_h > 0) then
                   emissivity = emiss_snow
@@ -407,8 +406,7 @@ contains
                   emissivity = emiss_ice
                end if
                if (cfg%forcing_mode /= 5) then
-                  H_A = 59.38_RK + 113.7_RK*((state%T_atm + 273.15_RK)/273.16_RK)**6 + 96.96_RK*sqrt(465*Vap_atm/(state%T_atm + 273.15_RK)*0.04_RK)
-                  emiss_A = (1 - Cloud)*H_A/sig/(state%T_atm + 273.15_RK)**4 + Cloud
+                  emiss_A = atmospheric_emissivity(state%T_atm, Vap_atm, Cloud, cfg%cloud_input)
                   Lw_in = emiss_A*sig*(state%T_atm + 273.15_RK)**4
                end if
                Lw_in = emissivity*Lw_in*param%p_lw
@@ -702,6 +700,24 @@ contains
    !    towards 0.10 as the surface temperature approaches the freezing point (FLake, CLM lake model); snow 0.75, snow thinner
    !    than pir_thin_snow blended linearly with the ice albedo.
    ! In models 1 and 2 black and white ice have the same albedo.
+   ! Emissivity of the atmosphere for the incoming longwave radiation. Clear sky according to Dilley and O'Brien (1998)
+   ! (465 instead of 4650 because Vap_atm is in [hPa]), corrected for clouds depending on ModelConfig.CloudInput:
+   ! 0: Crawford and Duchon (1999), eps = (1 - c)*eps_clear + c, with the effective cloudiness c = 1 - solar index
+   !    (1 - measured / clear-sky solar radiation), which is how Crawford and Duchon derived it (default)
+   ! 1: Unsworth and Monteith (1975), eps = (1 - 0.84*c)*eps_clear + 0.84*c, with the observed (or modelled) cloud cover c
+   pure real(RK) function atmospheric_emissivity(T_atm, Vap_atm, cloud, cloud_input) result(emiss)
+      real(RK), intent(in) :: T_atm, Vap_atm, cloud
+      integer, intent(in) :: cloud_input
+      real(RK) :: H_clear
+      ! Clear-sky longwave radiation [W/m2]; the order of the operations below keeps option 0 bit-identical to the former code
+      H_clear = 59.38_RK + 113.7_RK*((T_atm + 273.15_RK)/273.16_RK)**6 + 96.96_RK*sqrt(465*Vap_atm/(T_atm + 273.15_RK)*0.04_RK)
+      if (cloud_input == 1) then
+         emiss = (1 - 0.84_RK*cloud)*H_clear/sig/(T_atm + 273.15_RK)**4 + 0.84_RK*cloud
+      else
+         emiss = (1 - cloud)*H_clear/sig/(T_atm + 273.15_RK)**4 + cloud
+      end if
+   end function
+
    subroutine cover_albedos(model, state, a_black, a_white, a_snow)
       implicit none
       integer, intent(in) :: model
